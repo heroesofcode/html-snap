@@ -17,73 +17,87 @@ pub(crate) const DIFF_SUFFIX: &str = "diff.png";
 /// Result of comparing two images.
 #[derive(Debug, Clone)]
 pub struct VisualDiff {
+	/// Size of the comparison canvas: the larger of the two images in each dimension.
 	pub width: u32,
 	pub height: u32,
-	/// Pixels whose difference exceeds the tolerance.
+	/// Pixels whose difference exceeds the tolerance, plus pixels that exist
+	/// in only one of the images.
 	pub diff_pixels: u64,
-	/// `None` when the sizes differ.
-	pub diff_image: Option<RgbaImage>,
+	/// The old image faded, with differing pixels in red, pixels present in
+	/// only one image in orange, and the area outside both transparent.
+	pub diff_image: RgbaImage,
 	pub size_mismatch: bool,
 }
 
 impl VisualDiff {
 	pub fn ratio(&self) -> f64 {
 		let total = u64::from(self.width) * u64::from(self.height);
-		if self.size_mismatch {
-			1.0
-		} else if total == 0 {
+		if total == 0 {
 			0.0
 		} else {
 			self.diff_pixels as f64 / total as f64
 		}
 	}
 
+	/// Fails on any size change, whatever the ratio.
 	pub fn passes(&self, settings: &VisualSettings) -> bool {
 		!self.size_mismatch && self.ratio() <= settings.max_diff_ratio
 	}
 }
 
-/// Compares two images. The diff image shows the old image faded, with
-/// differing pixels in red.
-pub fn compare_images(old: &RgbaImage, new: &RgbaImage, channel_tolerance: u8) -> VisualDiff {
-	if old.dimensions() != new.dimensions() {
-		return VisualDiff {
-			width: new.width(),
-			height: new.height(),
-			diff_pixels: u64::from(new.width()) * u64::from(new.height()),
-			diff_image: None,
-			size_mismatch: true,
-		};
-	}
+const CHANGED: Rgba<u8> = Rgba([255, 0, 0, 255]);
+const OUT_OF_BOUNDS: Rgba<u8> = Rgba([255, 140, 0, 255]);
+const OUTSIDE_BOTH: Rgba<u8> = Rgba([0, 0, 0, 0]);
 
-	let (w, h) = new.dimensions();
+/// Compares two images pixel by pixel. When the sizes differ, they are compared
+/// on a canvas as large as both, aligned top-left.
+pub fn compare_images(old: &RgbaImage, new: &RgbaImage, channel_tolerance: u8) -> VisualDiff {
+	let w = old.width().max(new.width());
+	let h = old.height().max(new.height());
 	let mut diff = RgbaImage::new(w, h);
 	let mut count = 0;
-	for (x, y, a) in old.enumerate_pixels() {
-		let b = new.get_pixel(x, y);
-		let differs = a
-			.0
-			.iter()
-			.zip(b.0.iter())
-			.any(|(p, q)| p.abs_diff(*q) > channel_tolerance);
-		let pixel = if differs {
-			count += 1;
-			Rgba([255, 0, 0, 255])
-		} else {
-			let gray = (u16::from(a[0]) + u16::from(a[1]) + u16::from(a[2])) / 3;
-			let faded = (200 + gray / 5) as u8;
-			Rgba([faded, faded, faded, 255])
-		};
-		diff.put_pixel(x, y, pixel);
+
+	for y in 0..h {
+		for x in 0..w {
+			let a = pixel_at(old, x, y);
+			let b = pixel_at(new, x, y);
+			let pixel = match (a, b) {
+				(Some(a), Some(b)) => {
+					let differs = a
+						.0
+						.iter()
+						.zip(b.0.iter())
+						.any(|(p, q)| p.abs_diff(*q) > channel_tolerance);
+					if differs { CHANGED } else { faded(a) }
+				}
+				(Some(_), None) | (None, Some(_)) => OUT_OF_BOUNDS,
+				// Corner outside both images: nothing to compare.
+				(None, None) => OUTSIDE_BOTH,
+			};
+			if pixel == CHANGED || pixel == OUT_OF_BOUNDS {
+				count += 1;
+			}
+			diff.put_pixel(x, y, pixel);
+		}
 	}
 
 	VisualDiff {
 		width: w,
 		height: h,
 		diff_pixels: count,
-		diff_image: Some(diff),
-		size_mismatch: false,
+		diff_image: diff,
+		size_mismatch: old.dimensions() != new.dimensions(),
 	}
+}
+
+fn pixel_at(img: &RgbaImage, x: u32, y: u32) -> Option<&Rgba<u8>> {
+	(x < img.width() && y < img.height()).then(|| img.get_pixel(x, y))
+}
+
+fn faded(p: &Rgba<u8>) -> Rgba<u8> {
+	let gray = (u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2])) / 3;
+	let v = (200 + gray / 5) as u8;
+	Rgba([v, v, v, 255])
 }
 
 /// Backs [`assert_visual_snapshot!`](crate::assert_visual_snapshot). Panics on mismatch.
@@ -143,8 +157,8 @@ fn check(
 			path.display(),
 			old.as_ref().map_or(0, |o| o.width()),
 			old.as_ref().map_or(0, |o| o.height()),
-			d.width,
-			d.height,
+			new.width(),
+			new.height(),
 		),
 		Some(d) => format!(
 			"html-snap: visual snapshot mismatch: {}\n{} pixels differ ({:.3}%, allowed {:.3}%)",
@@ -158,7 +172,7 @@ fn check(
 	if mode == UpdateMode::New {
 		write_png(&pending, png).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
-		if let Some(img) = diff.as_ref().and_then(|d| d.diff_image.as_ref()) {
+		if let Some(img) = diff.as_ref().map(|d| &d.diff_image) {
 			img.save(&diff_path).map_err(|e| e.to_string())?;
 			msg.push_str(&format!("\nDiff image: {}", diff_path.display()));
 		}
@@ -224,10 +238,51 @@ mod tests {
 	}
 
 	#[test]
-	fn size_mismatch_fails() {
+	fn size_mismatch_fails_with_diff_image() {
 		let d = compare_images(&solid(2, 2, [0; 4]), &solid(3, 2, [0; 4]), 255);
 		assert!(d.size_mismatch);
 		assert!(!d.passes(&VisualSettings::new().max_diff_ratio(1.0)));
+		// Canvas covers both images; the extra column is out of bounds.
+		assert_eq!(d.diff_image.dimensions(), (3, 2));
+		assert_eq!(d.diff_pixels, 2);
+		assert_eq!(*d.diff_image.get_pixel(2, 0), OUT_OF_BOUNDS);
+		assert_ne!(*d.diff_image.get_pixel(0, 0), OUT_OF_BOUNDS);
+	}
+
+	#[test]
+	fn corner_outside_both_images_is_not_a_diff() {
+		// 3x1 vs 1x3: canvas is 3x3, only the cross shape exists in one image.
+		let d = compare_images(&solid(3, 1, [0; 4]), &solid(1, 3, [0; 4]), 0);
+		assert_eq!(d.diff_image.dimensions(), (3, 3));
+		// (1,0) (2,0) only in old; (0,1) (0,2) only in new; (0,0) equal.
+		assert_eq!(d.diff_pixels, 4);
+		assert_eq!(*d.diff_image.get_pixel(2, 2), OUTSIDE_BOTH);
+		assert_eq!(*d.diff_image.get_pixel(1, 1), OUTSIDE_BOTH);
+	}
+
+	#[test]
+	fn size_change_writes_diff_image() {
+		let dir = tempfile::tempdir().unwrap();
+		let base = dir.path().join("mod__resized");
+		let settings = VisualSettings::default();
+		check(
+			&base,
+			&encode(&solid(4, 4, [0, 0, 0, 255])),
+			&settings,
+			UpdateMode::Always,
+		)
+		.unwrap();
+
+		let err = check(
+			&base,
+			&encode(&solid(6, 4, [0, 0, 0, 255])),
+			&settings,
+			UpdateMode::New,
+		)
+		.unwrap_err();
+		assert!(err.contains("4x4 -> 6x4"), "{err}");
+		let diff = image::open(dir.path().join("mod__resized.diff.png")).unwrap();
+		assert_eq!((diff.width(), diff.height()), (6, 4));
 	}
 
 	#[test]

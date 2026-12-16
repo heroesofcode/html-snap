@@ -56,7 +56,7 @@ Snapshots live in `snapshots/` next to the test file:
 | `mod__name.html.snap`    | DOM snapshot (commit it)                  |
 | `mod__name.png`          | visual snapshot (commit it)               |
 | `*.html.snap.new`, `*.png.new` | pending, waiting for review          |
-| `mod__name.diff.png`     | changed pixels in red                     |
+| `mod__name.diff.png`     | changed pixels in red; if the size changed, pixels present in only one image in orange (area outside both is transparent) |
 
 `HTML_SNAP_UPDATE` controls what happens on a mismatch: `new` (default, writes `.new` files), `always` (overwrites, test passes), `no` (default when `CI` is set).
 
@@ -84,3 +84,7 @@ mise test            # unit + DOM tests
 mise test-browser    # browser tests (need Chrome)
 mise lint
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
