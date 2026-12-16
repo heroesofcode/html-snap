@@ -23,8 +23,8 @@ pub struct VisualDiff {
 	/// Pixels whose difference exceeds the tolerance, plus pixels that exist
 	/// in only one of the images.
 	pub diff_pixels: u64,
-	/// The old image faded, with differing pixels in red and pixels present in
-	/// only one image in orange.
+	/// The old image faded, with differing pixels in red, pixels present in
+	/// only one image in orange, and the area outside both transparent.
 	pub diff_image: RgbaImage,
 	pub size_mismatch: bool,
 }
@@ -47,6 +47,7 @@ impl VisualDiff {
 
 const CHANGED: Rgba<u8> = Rgba([255, 0, 0, 255]);
 const OUT_OF_BOUNDS: Rgba<u8> = Rgba([255, 140, 0, 255]);
+const OUTSIDE_BOTH: Rgba<u8> = Rgba([0, 0, 0, 0]);
 
 /// Compares two images pixel by pixel. When the sizes differ, they are compared
 /// on a canvas as large as both, aligned top-left.
@@ -69,7 +70,9 @@ pub fn compare_images(old: &RgbaImage, new: &RgbaImage, channel_tolerance: u8) -
 						.any(|(p, q)| p.abs_diff(*q) > channel_tolerance);
 					if differs { CHANGED } else { faded(a) }
 				}
-				_ => OUT_OF_BOUNDS,
+				(Some(_), None) | (None, Some(_)) => OUT_OF_BOUNDS,
+				// Corner outside both images: nothing to compare.
+				(None, None) => OUTSIDE_BOTH,
 			};
 			if pixel == CHANGED || pixel == OUT_OF_BOUNDS {
 				count += 1;
@@ -244,6 +247,17 @@ mod tests {
 		assert_eq!(d.diff_pixels, 2);
 		assert_eq!(*d.diff_image.get_pixel(2, 0), OUT_OF_BOUNDS);
 		assert_ne!(*d.diff_image.get_pixel(0, 0), OUT_OF_BOUNDS);
+	}
+
+	#[test]
+	fn corner_outside_both_images_is_not_a_diff() {
+		// 3x1 vs 1x3: canvas is 3x3, only the cross shape exists in one image.
+		let d = compare_images(&solid(3, 1, [0; 4]), &solid(1, 3, [0; 4]), 0);
+		assert_eq!(d.diff_image.dimensions(), (3, 3));
+		// (1,0) (2,0) only in old; (0,1) (0,2) only in new; (0,0) equal.
+		assert_eq!(d.diff_pixels, 4);
+		assert_eq!(*d.diff_image.get_pixel(2, 2), OUTSIDE_BOTH);
+		assert_eq!(*d.diff_image.get_pixel(1, 1), OUTSIDE_BOTH);
 	}
 
 	#[test]

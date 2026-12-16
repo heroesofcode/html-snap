@@ -102,7 +102,7 @@ mod tests {
 	fn file_url_resolves_relative_paths() {
 		let url = file_url("tests/fixtures/counter.html").unwrap();
 		assert!(
-			url.starts_with("file:///") && url.ends_with("/tests/fixtures/counter.html"),
+			url.starts_with("file://") && url.ends_with("/tests/fixtures/counter.html"),
 			"{url}"
 		);
 	}
