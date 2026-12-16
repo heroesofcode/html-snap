@@ -12,7 +12,6 @@ source: tests/browser.rs
       main { margin: 80px auto; width: 320px; padding: 24px; background: white; border-radius: 12px; text-align: center; }
       #count { font-size: 48px; color: #2563eb; }
     </style>
-    <style>*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }</style>
   </head>
   <body>
     <main>

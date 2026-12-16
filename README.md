@@ -23,7 +23,17 @@ fn home_mobile() {
 }
 ```
 
-The path is relative to the crate root. Snapshots go to `snapshots/` next to the test file, named after the HTML path and device: `site_index_desktop.html.snap` and `site_index_desktop.png`.
+The path is relative to the crate root. Snapshots go to `snapshots/` next to the test file, in a folder that mirrors the HTML path:
+
+```
+tests/snapshots/site/index.html/
+├── desktop.html.snap
+├── desktop.png
+├── mobile.html.snap
+└── mobile.png
+```
+
+The screenshot covers the whole page, below the fold included. Animations, transitions, the text caret and scrollbars are disabled before capturing. Chrome is started once for the tests running at the same time and closed when they finish.
 
 Needs Chrome or Chromium. Set `CHROME` to the binary if it is not found (for example Brave: `CHROME="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"`).
 

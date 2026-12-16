@@ -1,8 +1,11 @@
 //! One-call page snapshots: DOM and screenshot of an HTML file on a device.
 
+use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::Weak;
 
 use crate::Settings;
 use crate::UpdateMode;
@@ -13,14 +16,29 @@ use crate::normalize_html;
 use crate::settings::snapshot_dir_for;
 use crate::source::file_url;
 
-/// One browser per test binary, shared by all tests.
-static BROWSER: OnceLock<Result<Browser, String>> = OnceLock::new();
+/// Browser shared by the tests running at the same time. It is dropped (and
+/// Chrome closed, its temporary profile removed) when the last one finishes,
+/// since a value in a `static` is never dropped.
+static BROWSER: Mutex<Weak<Browser>> = Mutex::new(Weak::new());
+
+fn shared_browser() -> crate::Result<Arc<Browser>> {
+	let mut slot = BROWSER.lock().unwrap_or_else(|e| e.into_inner());
+	if let Some(browser) = slot.upgrade() {
+		return Ok(browser);
+	}
+	let browser = Arc::new(Browser::launch()?);
+	*slot = Arc::downgrade(&browser);
+	Ok(browser)
+}
 
 /// Renders an HTML file in headless Chrome on `device` and checks two snapshots,
 /// stored in `snapshots/` next to the test file:
 ///
-/// - `<file>_<device>.html.snap`: the DOM after JavaScript ran;
-/// - `<file>_<device>.png`: a screenshot of the whole page.
+/// - `<html path>/<device>.html.snap`: the DOM after JavaScript ran;
+/// - `<html path>/<device>.png`: a screenshot of the whole page.
+///
+/// For example `site/index.html` on mobile gives
+/// `snapshots/site/index.html/mobile.png`.
 ///
 /// Fails on any change: markup, text, color, font, spacing, size.
 ///
@@ -43,10 +61,11 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 		.or_else(|| std::env::current_dir().ok())
 		.unwrap_or_default();
 
-	let html_path = html_path.as_ref();
-	let file = manifest.join(html_path);
-	let name = format!("{}_{}", snapshot_stem(html_path), device.name());
-	let dir = snapshot_dir_for(&manifest, caller.file());
+	let file = manifest.join(html_path.as_ref());
+	let file = file.canonicalize().unwrap_or(file);
+	let manifest = manifest.canonicalize().unwrap_or(manifest);
+	let dir = snapshot_dir_for(&manifest, caller.file()).join(snapshot_subdir(&manifest, &file));
+	let name = device.name();
 
 	let (html, png) = match render(&file, device) {
 		Ok(r) => r,
@@ -66,7 +85,7 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 		&normalized,
 		mode,
 	);
-	let visual = crate::visual::check(&dir.join(&name), &png, &VisualSettings::default(), mode);
+	let visual = crate::visual::check(&dir.join(name), &png, &VisualSettings::default(), mode);
 
 	let errors: Vec<String> = [dom, visual].into_iter().filter_map(Result::err).collect();
 	if !errors.is_empty() {
@@ -75,30 +94,34 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 }
 
 fn render(file: &Path, device: Device) -> crate::Result<(String, Vec<u8>)> {
-	let browser = BROWSER
-		.get_or_init(|| Browser::launch().map_err(|e| e.to_string()))
-		.as_ref()
-		.map_err(|e| crate::Error::Browser(e.clone()))?;
+	let browser = shared_browser()?;
 	let page = browser.open_on(&file_url(file)?, device)?;
 	Ok((page.html()?, page.full_screenshot()?))
 }
 
-/// `site/blog/index.html` -> `site_blog_index`.
-fn snapshot_stem(path: &Path) -> String {
-	let without_ext = path.with_extension("");
-	without_ext
-		.to_string_lossy()
-		.chars()
-		.map(|c| {
-			if c.is_ascii_alphanumeric() || c == '-' {
-				c
-			} else {
-				'_'
-			}
-		})
-		.collect::<String>()
-		.trim_matches('_')
-		.to_string()
+/// Directory for a page's snapshots, mirroring its path so that two different
+/// HTML files never share one: `<crate>/site/index.html` -> `site/index.html`.
+/// Files outside the crate go under `_external/` with their absolute path.
+fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
+	let (base, rel) = match file.strip_prefix(manifest) {
+		Ok(rel) => (PathBuf::new(), rel),
+		Err(_) => (PathBuf::from("_external"), file),
+	};
+	let mut out = base;
+	for component in rel.components() {
+		match component {
+			Component::Normal(part) => out.push(part),
+			Component::ParentDir => out.push("_parent"),
+			Component::Prefix(prefix) => out.push(
+				prefix
+					.as_os_str()
+					.to_string_lossy()
+					.replace([':', '\\', '?'], ""),
+			),
+			Component::RootDir | Component::CurDir => {}
+		}
+	}
+	out
 }
 
 #[cfg(test)]
@@ -106,12 +129,40 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn stem_from_path() {
-		assert_eq!(snapshot_stem(Path::new("index.html")), "index");
+	fn subdir_mirrors_path() {
+		let m = Path::new("/repo");
 		assert_eq!(
-			snapshot_stem(Path::new("site/blog/index.html")),
-			"site_blog_index"
+			snapshot_subdir(m, Path::new("/repo/index.html")),
+			Path::new("index.html")
 		);
-		assert_eq!(snapshot_stem(Path::new("./my page.html")), "my_page");
+		assert_eq!(
+			snapshot_subdir(m, Path::new("/repo/site/blog/index.html")),
+			Path::new("site/blog/index.html")
+		);
+	}
+
+	#[test]
+	fn different_paths_never_collide() {
+		let m = Path::new("/repo");
+		let names = [
+			"/repo/site/index.html",
+			"/repo/site_index.html",
+			"/repo/foo.bar.html",
+			"/repo/foo/bar.html",
+		]
+		.map(|p| snapshot_subdir(m, Path::new(p)));
+		for (i, a) in names.iter().enumerate() {
+			for b in &names[i + 1..] {
+				assert_ne!(a, b);
+			}
+		}
+	}
+
+	#[test]
+	fn files_outside_the_crate() {
+		assert_eq!(
+			snapshot_subdir(Path::new("/repo"), Path::new("/other/page.html")),
+			Path::new("_external/other/page.html")
+		);
 	}
 }
