@@ -105,6 +105,7 @@ impl Settings {
 #[derive(Debug, Clone)]
 pub struct VisualSettings {
 	/// Max per-channel difference (0-255) for two pixels to count as equal.
+	/// Default 0: any pixel change fails.
 	pub channel_tolerance: u8,
 	/// Fraction of pixels (0.0-1.0) allowed to differ before failing.
 	pub max_diff_ratio: f64,
@@ -115,7 +116,7 @@ pub struct VisualSettings {
 impl Default for VisualSettings {
 	fn default() -> Self {
 		Self {
-			channel_tolerance: 8,
+			channel_tolerance: 0,
 			max_diff_ratio: 0.0,
 			snapshot_dir: None,
 			update_mode: None,
@@ -186,19 +187,23 @@ impl Context {
 
 	/// `snapshots/` next to the calling source file.
 	pub(crate) fn default_snapshot_dir(&self) -> PathBuf {
-		let manifest = Path::new(self.manifest_dir);
-		// `file!()` is relative to the workspace root, which may be above the crate.
-		let source = manifest
-			.ancestors()
-			.map(|dir| dir.join(self.file))
-			.find(|p| p.exists())
-			.unwrap_or_else(|| manifest.join(self.file));
-		source.parent().unwrap_or(manifest).join("snapshots")
+		snapshot_dir_for(Path::new(self.manifest_dir), self.file)
 	}
 
 	pub(crate) fn relative_source(&self) -> &str {
 		self.file
 	}
+}
+
+/// `snapshots/` next to `file` (as given by `file!()` or `Location::file()`).
+pub(crate) fn snapshot_dir_for(manifest: &Path, file: &str) -> PathBuf {
+	// `file!()` is relative to the workspace root, which may be above the crate.
+	let source = manifest
+		.ancestors()
+		.map(|dir| dir.join(file))
+		.find(|p| p.exists())
+		.unwrap_or_else(|| manifest.join(file));
+	source.parent().unwrap_or(manifest).join("snapshots")
 }
 
 /// Name of the enclosing function. Internal.

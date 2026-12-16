@@ -115,7 +115,7 @@ pub fn assert_visual(ctx: Context, png: &[u8], settings: &VisualSettings) {
 	}
 }
 
-fn check(
+pub(crate) fn check(
 	base: &Path,
 	png: &[u8],
 	settings: &VisualSettings,
