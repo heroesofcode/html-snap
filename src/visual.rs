@@ -4,19 +4,19 @@ use std::path::Path;
 use image::Rgba;
 use image::RgbaImage;
 
+use std::path::PathBuf;
+
 use crate::Result;
-use crate::UpdateMode;
-use crate::VisualSettings;
-use crate::dom::pending_path;
 use crate::error::IoContext;
-use crate::settings::Context;
+use crate::settings::UpdateMode;
+use crate::settings::VisualSettings;
 
 pub(crate) const PNG_EXT: &str = "png";
 pub(crate) const DIFF_SUFFIX: &str = "diff.png";
 
 /// Result of comparing two images.
 #[derive(Debug, Clone)]
-pub struct VisualDiff {
+pub(crate) struct VisualDiff {
 	/// Size of the comparison canvas: the larger of the two images in each dimension.
 	pub width: u32,
 	pub height: u32,
@@ -30,7 +30,7 @@ pub struct VisualDiff {
 }
 
 impl VisualDiff {
-	pub fn ratio(&self) -> f64 {
+	pub(crate) fn ratio(&self) -> f64 {
 		let total = u64::from(self.width) * u64::from(self.height);
 		if total == 0 {
 			0.0
@@ -40,7 +40,7 @@ impl VisualDiff {
 	}
 
 	/// Fails on any size change, whatever the ratio.
-	pub fn passes(&self, settings: &VisualSettings) -> bool {
+	pub(crate) fn passes(&self, settings: &VisualSettings) -> bool {
 		!self.size_mismatch && self.ratio() <= settings.max_diff_ratio
 	}
 }
@@ -51,7 +51,11 @@ const OUTSIDE_BOTH: Rgba<u8> = Rgba([0, 0, 0, 0]);
 
 /// Compares two images pixel by pixel. When the sizes differ, they are compared
 /// on a canvas as large as both, aligned top-left.
-pub fn compare_images(old: &RgbaImage, new: &RgbaImage, channel_tolerance: u8) -> VisualDiff {
+pub(crate) fn compare_images(
+	old: &RgbaImage,
+	new: &RgbaImage,
+	channel_tolerance: u8,
+) -> VisualDiff {
 	let w = old.width().max(new.width());
 	let h = old.height().max(new.height());
 	let mut diff = RgbaImage::new(w, h);
@@ -98,21 +102,6 @@ fn faded(p: &Rgba<u8>) -> Rgba<u8> {
 	let gray = (u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2])) / 3;
 	let v = (200 + gray / 5) as u8;
 	Rgba([v, v, v, 255])
-}
-
-/// Backs [`assert_visual_snapshot!`](crate::assert_visual_snapshot). Panics on mismatch.
-#[track_caller]
-pub fn assert_visual(ctx: Context, png: &[u8], settings: &VisualSettings) {
-	let dir = settings
-		.snapshot_dir
-		.clone()
-		.unwrap_or_else(|| ctx.default_snapshot_dir());
-	let base = dir.join(ctx.snapshot_name());
-	let mode = settings.update_mode.unwrap_or_else(UpdateMode::from_env);
-	match check(&base, png, settings, mode) {
-		Ok(()) => {}
-		Err(msg) => panic!("{msg}"),
-	}
 }
 
 pub(crate) fn check(
@@ -181,6 +170,13 @@ pub(crate) fn check(
 	Err(msg)
 }
 
+/// `x.png` -> `x.png.new`.
+pub(crate) fn pending_path(path: &Path) -> PathBuf {
+	let mut s = path.as_os_str().to_owned();
+	s.push(".new");
+	PathBuf::from(s)
+}
+
 /// `base` + `.` + `suffix`, without treating dots in the name as an extension.
 pub(crate) fn with_suffix(base: &Path, suffix: &str) -> std::path::PathBuf {
 	let mut s = base.as_os_str().to_owned();
@@ -234,14 +230,22 @@ mod tests {
 		let d = compare_images(&a, &b, 8);
 		assert_eq!(d.diff_pixels, 1);
 		assert!(!d.passes(&VisualSettings::default()));
-		assert!(d.passes(&VisualSettings::new().max_diff_ratio(0.01)));
+		let lenient = VisualSettings {
+			max_diff_ratio: 0.01,
+			..VisualSettings::default()
+		};
+		assert!(d.passes(&lenient));
 	}
 
 	#[test]
 	fn size_mismatch_fails_with_diff_image() {
 		let d = compare_images(&solid(2, 2, [0; 4]), &solid(3, 2, [0; 4]), 255);
 		assert!(d.size_mismatch);
-		assert!(!d.passes(&VisualSettings::new().max_diff_ratio(1.0)));
+		let anything = VisualSettings {
+			max_diff_ratio: 1.0,
+			..VisualSettings::default()
+		};
+		assert!(!d.passes(&anything));
 		// Canvas covers both images; the extra column is out of bounds.
 		assert_eq!(d.diff_image.dimensions(), (3, 2));
 		assert_eq!(d.diff_pixels, 2);

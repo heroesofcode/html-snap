@@ -10,17 +10,8 @@ pub enum Error {
 		source: std::io::Error,
 	},
 
-	#[error("image error: {0}")]
-	Image(#[from] image::ImageError),
-
-	#[error("invalid CSS selector `{0}`")]
-	Selector(String),
-
 	#[error("browser error: {0}")]
 	Browser(String),
-
-	#[error("http error: {0}")]
-	Http(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

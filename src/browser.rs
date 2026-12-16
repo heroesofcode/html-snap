@@ -1,16 +1,6 @@
-//! Rendering pages in headless Chrome (feature `browser`).
-//!
-//! Needs Chrome or Chromium installed (or `CHROME` pointing at the binary).
-//!
-//! ```no_run
-//! use html_snap::browser::Browser;
-//! use html_snap::{assert_html_snapshot, assert_visual_snapshot};
-//!
-//! let browser = Browser::launch().unwrap();
-//! let page = browser.open("http://localhost:3000").unwrap();
-//! assert_html_snapshot!("home", page.html().unwrap());
-//! assert_visual_snapshot!("home", page.screenshot().unwrap());
-//! ```
+//! Rendering pages in headless Chrome, with device emulation and full-page
+//! screenshots. Needs Chrome or Chromium installed (or `CHROME` pointing at the
+//! binary).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,10 +16,6 @@ use headless_chrome::protocol::cdp::Page::Viewport;
 
 use crate::Error;
 use crate::Result;
-
-/// CSS injected in every page so screenshots are stable.
-/// Id of the style element html-snap injects, removed again from [`Page::html`].
-const STABILIZE_ID: &str = "html-snap-stabilize";
 
 /// See [`Page::expand_scrollers`].
 const EXPAND_SCROLLERS_JS: &str = r#"(() => {
@@ -97,7 +83,8 @@ const RESTORE_SCROLLERS_JS: &str = r#"(() => {
   delete window.__htmlSnapSaved;
 })()"#;
 
-/// Scrollbars are hidden: they differ between systems and take width from the page.
+/// CSS injected in every page so screenshots are stable. Scrollbars are
+/// hidden: they differ between systems and take width from the page.
 const STABILIZE_CSS: &str = "*, *::before, *::after { \
     animation: none !important; transition: none !important; caret-color: transparent !important; } \
     * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }";
@@ -112,7 +99,7 @@ pub enum Device {
 }
 
 impl Device {
-	pub fn name(self) -> &'static str {
+	pub(crate) fn name(self) -> &'static str {
 		match self {
 			Self::Desktop => "desktop",
 			Self::Mobile => "mobile",
@@ -120,7 +107,7 @@ impl Device {
 	}
 
 	/// Width, height (CSS pixels) and pixel density.
-	pub fn viewport(self) -> (u32, u32, f64) {
+	pub(crate) fn viewport(self) -> (u32, u32, f64) {
 		match self {
 			Self::Desktop => (1280, 800, 1.0),
 			Self::Mobile => (390, 844, 2.0),
@@ -150,8 +137,10 @@ fn metrics_override(
 		device_scale_factor: scale,
 		mobile,
 		scale: None,
-		screen_width: None,
-		screen_height: None,
+		// `window.screen` and `device-width/height` media queries follow the
+		// device, not the size of the Chrome window.
+		screen_width: Some(width),
+		screen_height: Some(height),
 		position_x: None,
 		position_y: None,
 		dont_set_visible_size: None,
@@ -192,19 +181,14 @@ fn err(e: impl std::fmt::Display) -> Error {
 }
 
 /// A headless Chrome instance. Launch once and reuse across pages.
-pub struct Browser {
+pub(crate) struct Browser {
 	inner: headless_chrome::Browser,
 }
 
 impl Browser {
-	/// Launches Chrome with a 1280x720 viewport.
-	pub fn launch() -> Result<Self> {
-		Self::with_viewport(1280, 720)
-	}
-
-	pub fn with_viewport(width: u32, height: u32) -> Result<Self> {
+	pub(crate) fn launch() -> Result<Self> {
 		let options = LaunchOptions::default_builder()
-			.window_size(Some((width, height)))
+			.window_size(Some((1280, 800)))
 			// Default is 30s: a browser kept between tests would be closed in between.
 			.idle_browser_timeout(Duration::from_secs(600))
 			.build()
@@ -213,18 +197,8 @@ impl Browser {
 		Ok(Self { inner })
 	}
 
-	/// Opens `url` in a new tab and waits for it to load.
-	pub fn open(&self, url: &str) -> Result<Page> {
-		// Wrapped right away so the tab is closed even if loading fails.
-		let page = Page {
-			tab: self.inner.new_tab().map_err(err)?,
-		};
-		page.load(url)?;
-		Ok(page)
-	}
-
 	/// Opens `url` emulating `device` (viewport, pixel density, user agent, touch).
-	pub fn open_on(&self, url: &str, device: Device) -> Result<Page> {
+	pub(crate) fn open_on(&self, url: &str, device: Device) -> Result<Page> {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
 		};
@@ -268,7 +242,7 @@ impl Page {
 }
 
 /// An open page.
-pub struct Page {
+pub(crate) struct Page {
 	tab: Arc<Tab>,
 }
 
@@ -279,42 +253,6 @@ impl Drop for Page {
 }
 
 impl Page {
-	/// The rendered DOM (after JavaScript ran).
-	/// The style html-snap injects is left out.
-	pub fn html(&self) -> Result<String> {
-		let js = format!(
-			"(() => {{ const root = document.documentElement.cloneNode(true); \
-			 const own = root.querySelector('#{STABILIZE_ID}'); if (own) own.remove(); \
-			 const dt = document.doctype ? '<!DOCTYPE ' + document.doctype.name + '>' : ''; \
-			 return dt + root.outerHTML; }})()"
-		);
-		self
-			.tab
-			.evaluate(&js, false)
-			.map_err(err)?
-			.value
-			.and_then(|v| v.as_str().map(str::to_owned))
-			.ok_or_else(|| err("could not read the page HTML"))
-	}
-
-	/// Outer HTML of the first element matching `selector`.
-	pub fn element_html(&self, selector: &str) -> Result<String> {
-		self
-			.tab
-			.wait_for_element(selector)
-			.map_err(err)?
-			.get_content()
-			.map_err(err)
-	}
-
-	/// PNG screenshot of the viewport.
-	pub fn screenshot(&self) -> Result<Vec<u8>> {
-		self
-			.tab
-			.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true)
-			.map_err(err)
-	}
-
 	/// PNG screenshot of the whole page, including what is below the fold.
 	///
 	/// Content that scrolls inside an element (`body`, a `div`, a web component)
@@ -322,7 +260,7 @@ impl Page {
 	/// the capture and restored afterwards, so the layout around them can differ
 	/// from what the device shows. Content clipped with `overflow: hidden` stays
 	/// hidden.
-	pub fn full_screenshot(&self) -> Result<Vec<u8>> {
+	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
 		let shot = self.content_size().and_then(|(w, h)| self.capture(w, h));
 		if expanded {
@@ -415,36 +353,15 @@ impl Page {
 		base64::prelude::BASE64_STANDARD.decode(data).map_err(err)
 	}
 
-	/// PNG screenshot of the first element matching `selector`.
-	pub fn element_screenshot(&self, selector: &str) -> Result<Vec<u8>> {
-		self
-			.tab
-			.wait_for_element(selector)
-			.map_err(err)?
-			.capture_screenshot(CaptureScreenshotFormatOption::Png)
-			.map_err(err)
-	}
-
-	/// Waits until an element matching `selector` exists.
-	pub fn wait_for(&self, selector: &str) -> Result<()> {
-		self.tab.wait_for_element(selector).map(|_| ()).map_err(err)
-	}
-
 	/// Runs JavaScript in the page.
-	pub fn eval(&self, js: &str) -> Result<()> {
+	fn eval(&self, js: &str) -> Result<()> {
 		self.tab.evaluate(js, true).map(|_| ()).map_err(err)
-	}
-
-	/// The underlying `headless_chrome` tab, for anything not covered here.
-	pub fn tab(&self) -> &Arc<Tab> {
-		&self.tab
 	}
 
 	fn stabilize(&self) -> Result<()> {
 		let js = format!(
 			"(async () => {{ \
                const s = document.createElement('style'); \
-               s.id = '{STABILIZE_ID}'; \
                s.textContent = {css:?}; \
                document.head.appendChild(s); \
                if (document.fonts) await document.fonts.ready; \

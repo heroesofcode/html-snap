@@ -2,7 +2,7 @@
 name = "html-snap"
 version = "0.1.0"
 edition = "2024"
-description = "Snapshot testing for HTML: DOM and visual snapshots"
+description = "Visual snapshot tests for HTML pages, on desktop and mobile"
 license = "MIT"
 
 [[bin]]
@@ -12,24 +12,15 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = { version = "1.0.105", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = "0.22"
 clap = { version = "4.6.10", features = ["derive"], optional = true }
-ego-tree = "0.11"
-headless_chrome = { version = "1.0.22", optional = true }
+headless_chrome = "1.0.22"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-regex = "1.13.2"
-scraper = "0.29.0"
-similar = "3.3.0"
 thiserror = "2.0.21"
-ureq = { version = "3.6.0", optional = true }
 
 [features]
-default = ["browser"]
-# Render pages in headless Chrome (rendered DOM + screenshots).
-browser = ["dep:headless_chrome", "dep:base64"]
-# Fetch static HTML over HTTP.
-http = ["dep:ureq"]
-# `cargo html-snap` CLI to review pending snapshots.
+default = []
+# `cargo html-snap` CLI to review pending screenshots.
 cli = ["dep:clap", "dep:anyhow"]
 
 [dev-dependencies]

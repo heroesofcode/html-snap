@@ -1,5 +1,4 @@
 //! Needs Chrome. Run with `mise test-browser`.
-#![cfg(feature = "browser")]
 
 use html_snap::Device;
 use html_snap::assert_page_snapshot;
