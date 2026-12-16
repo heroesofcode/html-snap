@@ -1,7 +1,0 @@
----
-source: tests/browser.rs
----
-<main>
-  <h1>Counter</h1>
-  <p data-ready id="count">42</p>
-</main>

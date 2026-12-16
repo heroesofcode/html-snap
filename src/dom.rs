@@ -30,7 +30,12 @@ pub fn assert_html(ctx: Context, html: &str, settings: &Settings) {
 	}
 }
 
-fn check(path: &Path, source: &str, normalized: &str, mode: UpdateMode) -> Result<(), String> {
+pub(crate) fn check(
+	path: &Path,
+	source: &str,
+	normalized: &str,
+	mode: UpdateMode,
+) -> Result<(), String> {
 	let pending = pending_path(path);
 	let old = read_snapshot(path);
 

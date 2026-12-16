@@ -14,6 +14,21 @@
 //! the test fails. Review pending snapshots with `cargo html-snap review`, or accept
 //! everything by running the tests with `HTML_SNAP_UPDATE=always`.
 //!
+//! The simplest way: give an HTML file and a device, get a DOM snapshot and a
+//! full-page screenshot, both strict:
+//!
+//! ```no_run
+//! use html_snap::{assert_page_snapshot, Device};
+//!
+//! #[test]
+//! fn home() {
+//!     assert_page_snapshot("site/index.html", Device::Desktop);
+//!     assert_page_snapshot("site/index.html", Device::Mobile);
+//! }
+//! ```
+//!
+//! For HTML strings, use the macros:
+//!
 //! ```no_run
 //! use html_snap::assert_html_snapshot;
 //!
@@ -52,10 +67,16 @@ mod visual;
 
 #[cfg(feature = "browser")]
 pub mod browser;
+#[cfg(feature = "browser")]
+mod page;
 
 pub use error::Error;
 pub use error::Result;
 pub use normalize::normalize_html;
+#[cfg(feature = "browser")]
+pub use page::Device;
+#[cfg(feature = "browser")]
+pub use page::assert_page_snapshot;
 pub use settings::Settings;
 pub use settings::UpdateMode;
 pub use settings::VisualSettings;

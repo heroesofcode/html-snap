@@ -3,9 +3,45 @@
 Snapshot testing for HTML:
 
 - **DOM snapshots**: HTML is parsed, normalized and pretty-printed, then compared to a `.html.snap` file.
-- **Visual snapshots**: a PNG (usually a browser screenshot) is compared pixel by pixel, with tolerance, and a diff image is written on failure.
+- **Visual snapshots**: a PNG (usually a browser screenshot) is compared pixel by pixel (by default any changed pixel fails; tolerance is configurable), and a diff image is written on failure.
+
+## Quick start
+
+Pass the path of an HTML file and a device. It renders the page in headless Chrome and checks two snapshots: the DOM after JavaScript ran and a screenshot of the whole page. Any change fails the test: markup, text, color, font, spacing or size.
+
+```rust
+use html_snap::{assert_page_snapshot, Device};
+
+#[test]
+fn home_desktop() {
+    assert_page_snapshot("site/index.html", Device::Desktop); // 1280x800
+}
+
+#[test]
+fn home_mobile() {
+    assert_page_snapshot("site/index.html", Device::Mobile);  // 390x844 @2x, mobile UA, touch
+}
+```
+
+The path is relative to the crate root. Snapshots go to `snapshots/` next to the test file, in a folder that mirrors the HTML path:
+
+```
+tests/snapshots/site/index.html/
+├── desktop.html.snap
+├── desktop.png
+├── mobile.html.snap
+└── mobile.png
+```
+
+The screenshot covers the whole page, below the fold included, and also content that scrolls inside `body` or a `div`: those elements are expanded for the capture (the layout around them may shift) and restored afterwards. Content the page hides with `overflow: hidden` stays hidden. Animations, transitions, the text caret and scrollbars are disabled before capturing. Chrome is started once for the tests running at the same time and closed when they finish.
+
+Needs Chrome or Chromium. Set `CHROME` to the binary if it is not found (for example Brave: `CHROME="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"`).
+
+For mobile, the page needs `<meta name="viewport" content="width=device-width, initial-scale=1">`. Without it, the page is laid out 980px wide, the same as on a real phone.
 
 ## Usage
+
+The rest of the API is for finer control.
 
 ```rust
 use html_snap::{assert_html_snapshot, Settings};
