@@ -30,9 +30,68 @@ use crate::Result;
 /// CSS injected in every page so screenshots are stable.
 /// Id of the style element html-snap injects, removed again from [`Page::html`].
 const STABILIZE_ID: &str = "html-snap-stabilize";
-/// Style and attribute used to expand scrolling elements during a full-page capture.
-const EXPAND_ID: &str = "html-snap-expand";
-const EXPAND_ATTR: &str = "data-html-snap-expand";
+
+/// See [`Page::expand_scrollers`].
+const EXPAND_SCROLLERS_JS: &str = r#"(() => {
+  const scrolls = v => v === 'auto' || v === 'scroll' || v === 'overlay';
+  const parentOf = el => el.parentElement || el.getRootNode().host || null;
+  const all = [];
+  const walk = root => {
+    for (const el of root.querySelectorAll('*')) {
+      all.push(el);
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+
+  const need = new Map();
+  const mark = (el, x, y, own) => {
+    const n = need.get(el) || { x: false, y: false, ownY: false };
+    n.x = n.x || x;
+    n.y = n.y || y;
+    n.ownY = n.ownY || (own && y);
+    need.set(el, n);
+  };
+  for (const el of all) {
+    if (el === document.documentElement || el === document.scrollingElement) continue;
+    const s = getComputedStyle(el);
+    const x = scrolls(s.overflowX) && el.scrollWidth > el.clientWidth;
+    const y = scrolls(s.overflowY) && el.scrollHeight > el.clientHeight;
+    if (!x && !y) continue;
+    mark(el, x, y, true);
+    for (let p = parentOf(el); p; p = parentOf(p)) mark(p, x, y, false);
+  }
+
+  const saved = [];
+  for (const [el, n] of need) {
+    const s = getComputedStyle(el);
+    // Mixing `visible` with `hidden` turns `visible` into `auto`; `clip` keeps it.
+    const ox = n.x || s.overflowX === 'visible' ? 'visible' : 'clip';
+    const oy = n.y || s.overflowY === 'visible' ? 'visible' : 'clip';
+    saved.push([el, el.getAttribute('style'), el.scrollLeft, el.scrollTop]);
+    el.style.setProperty('overflow-x', ox, 'important');
+    el.style.setProperty('overflow-y', oy, 'important');
+    if (n.ownY) {
+      el.style.setProperty('height', 'auto', 'important');
+      el.style.setProperty('max-height', 'none', 'important');
+    }
+  }
+  window.__htmlSnapSaved = saved;
+  return saved.length;
+})()"#;
+
+const RESTORE_SCROLLERS_JS: &str = r#"(() => {
+  const saved = window.__htmlSnapSaved || [];
+  for (const [el, style] of saved) {
+    if (style === null) el.removeAttribute('style');
+    else el.setAttribute('style', style);
+  }
+  for (const [el, , left, top] of saved) {
+    el.scrollLeft = left;
+    el.scrollTop = top;
+  }
+  delete window.__htmlSnapSaved;
+})()"#;
 
 /// Scrollbars are hidden: they differ between systems and take width from the page.
 const STABILIZE_CSS: &str = "*, *::before, *::after { \
@@ -221,8 +280,7 @@ impl Page {
 	pub fn html(&self) -> Result<String> {
 		let js = format!(
 			"(() => {{ const root = document.documentElement.cloneNode(true); \
-			 for (const own of root.querySelectorAll('#{STABILIZE_ID}, #{EXPAND_ID}')) own.remove(); \
-			 for (const el of root.querySelectorAll('[{EXPAND_ATTR}]')) el.removeAttribute('{EXPAND_ATTR}'); \
+			 const own = root.querySelector('#{STABILIZE_ID}'); if (own) own.remove(); \
 			 const dt = document.doctype ? '<!DOCTYPE ' + document.doctype.name + '>' : ''; \
 			 return dt + root.outerHTML; }})()"
 		);
@@ -255,18 +313,16 @@ impl Page {
 
 	/// PNG screenshot of the whole page, including what is below the fold.
 	///
-	/// Content that scrolls inside an element (`body`, a `div`) is captured too:
-	/// those elements are expanded for the capture and restored afterwards, so
-	/// the layout around them can differ from what the device shows.
+	/// Content that scrolls inside an element (`body`, a `div`, a web component)
+	/// is captured too: those elements are expanded on the axis that scrolls for
+	/// the capture and restored afterwards, so the layout around them can differ
+	/// from what the device shows. Content clipped with `overflow: hidden` stays
+	/// hidden.
 	pub fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
 		let shot = self.content_size().and_then(|(w, h)| self.capture(w, h));
 		if expanded {
-			let restored = self.eval(&format!(
-				"(() => {{ document.getElementById('{EXPAND_ID}')?.remove(); \
-				 for (const el of document.querySelectorAll('[{EXPAND_ATTR}]')) \
-				 el.removeAttribute('{EXPAND_ATTR}'); }})()"
-			));
+			let restored = self.eval(RESTORE_SCROLLERS_JS);
 			// Report the capture error first; a failed restore only matters after.
 			let png = shot?;
 			restored?;
@@ -275,38 +331,18 @@ impl Page {
 		shot
 	}
 
-	/// Content scrolled inside an element (`body`, a `div`) is only painted within
-	/// that element. Every element that really scrolls (`overflow: auto` or
-	/// `scroll`, with more content than fits) is opened up so its whole content is
-	/// laid out in the page. `overflow: hidden` is left alone: what the page hides
-	/// stays hidden. Returns whether anything was expanded.
+	/// Content scrolled inside an element (`body`, a `div`, also inside shadow
+	/// roots) is only painted within that element. Each element that really
+	/// scrolls (`overflow: auto` or `scroll`, with more content than fits) is
+	/// opened on the axis that scrolls, and its ancestors stop clipping that axis,
+	/// so its whole content is laid out in the page. The other axis keeps
+	/// clipping if it did (`hidden` becomes the equivalent `clip`). Styles and
+	/// scroll offsets are saved and put back by [`RESTORE_SCROLLERS_JS`].
+	/// Returns whether anything was changed.
 	fn expand_scrollers(&self) -> Result<bool> {
-		let js = format!(
-			"(() => {{ \
-			   const scrolls = v => /(auto|scroll|overlay)/.test(v); \
-			   let n = 0; \
-			   for (const el of document.querySelectorAll('*')) {{ \
-			     if (el === document.documentElement || el === document.scrollingElement) continue; \
-			     const s = getComputedStyle(el); \
-			     if ((scrolls(s.overflowY) && el.scrollHeight > el.clientHeight) || \
-			         (scrolls(s.overflowX) && el.scrollWidth > el.clientWidth)) {{ \
-			       el.setAttribute('{EXPAND_ATTR}', ''); n++; \
-			     }} \
-			   }} \
-			   if (n) {{ \
-			     const st = document.createElement('style'); \
-			     st.id = '{EXPAND_ID}'; \
-			     st.textContent = '[{EXPAND_ATTR}] {{ overflow: visible !important; \
-			       height: auto !important; max-height: none !important; }} \
-			       html:has([{EXPAND_ATTR}]) {{ overflow: visible !important; height: auto !important; }}'; \
-			     document.head.appendChild(st); \
-			   }} \
-			   return n; \
-			 }})()"
-		);
 		let n = self
 			.tab
-			.evaluate(&js, false)
+			.evaluate(EXPAND_SCROLLERS_JS, false)
 			.map_err(err)?
 			.value
 			.and_then(|v| v.as_u64())
