@@ -30,6 +30,9 @@ use crate::Result;
 /// CSS injected in every page so screenshots are stable.
 /// Id of the style element html-snap injects, removed again from [`Page::html`].
 const STABILIZE_ID: &str = "html-snap-stabilize";
+/// Style and attribute used to expand scrolling elements during a full-page capture.
+const EXPAND_ID: &str = "html-snap-expand";
+const EXPAND_ATTR: &str = "data-html-snap-expand";
 
 /// Scrollbars are hidden: they differ between systems and take width from the page.
 const STABILIZE_CSS: &str = "*, *::before, *::after { \
@@ -152,7 +155,6 @@ impl Browser {
 		// Wrapped right away so the tab is closed even if loading fails.
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
-			device: None,
 		};
 		page.load(url)?;
 		Ok(page)
@@ -162,7 +164,6 @@ impl Browser {
 	pub fn open_on(&self, url: &str, device: Device) -> Result<Page> {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
-			device: Some(device),
 		};
 		let tab = &page.tab;
 		let (width, height, scale) = device.viewport();
@@ -206,7 +207,6 @@ impl Page {
 /// An open page.
 pub struct Page {
 	tab: Arc<Tab>,
-	device: Option<Device>,
 }
 
 impl Drop for Page {
@@ -221,7 +221,8 @@ impl Page {
 	pub fn html(&self) -> Result<String> {
 		let js = format!(
 			"(() => {{ const root = document.documentElement.cloneNode(true); \
-			 const own = root.querySelector('#{STABILIZE_ID}'); if (own) own.remove(); \
+			 for (const own of root.querySelectorAll('#{STABILIZE_ID}, #{EXPAND_ID}')) own.remove(); \
+			 for (const el of root.querySelectorAll('[{EXPAND_ATTR}]')) el.removeAttribute('{EXPAND_ATTR}'); \
 			 const dt = document.doctype ? '<!DOCTYPE ' + document.doctype.name + '>' : ''; \
 			 return dt + root.outerHTML; }})()"
 		);
@@ -254,67 +255,102 @@ impl Page {
 
 	/// PNG screenshot of the whole page, including what is below the fold.
 	///
-	/// When `body` (not the document) is the scrolling element, its content is
-	/// only painted inside the viewport, so the viewport is grown to the content
-	/// size for the capture and restored afterwards. For those pages, `vh`
-	/// units, fixed elements and height media queries follow the larger size.
+	/// Content that scrolls inside an element (`body`, a `div`) is captured too:
+	/// those elements are expanded for the capture and restored afterwards, so
+	/// the layout around them can differ from what the device shows.
 	pub fn full_screenshot(&self) -> Result<Vec<u8>> {
-		// Same source as DevTools' "capture full size screenshot": the size of the
-		// whole scrollable content, whichever element scrolls.
+		let expanded = self.expand_scrollers()?;
+		let shot = self.content_size().and_then(|(w, h)| self.capture(w, h));
+		if expanded {
+			let restored = self.eval(&format!(
+				"(() => {{ document.getElementById('{EXPAND_ID}')?.remove(); \
+				 for (const el of document.querySelectorAll('[{EXPAND_ATTR}]')) \
+				 el.removeAttribute('{EXPAND_ATTR}'); }})()"
+			));
+			// Report the capture error first; a failed restore only matters after.
+			let png = shot?;
+			restored?;
+			return Ok(png);
+		}
+		shot
+	}
+
+	/// Content scrolled inside an element (`body`, a `div`) is only painted within
+	/// that element. Every element that really scrolls (`overflow: auto` or
+	/// `scroll`, with more content than fits) is opened up so its whole content is
+	/// laid out in the page. `overflow: hidden` is left alone: what the page hides
+	/// stays hidden. Returns whether anything was expanded.
+	fn expand_scrollers(&self) -> Result<bool> {
+		let js = format!(
+			"(() => {{ \
+			   const scrolls = v => /(auto|scroll|overlay)/.test(v); \
+			   let n = 0; \
+			   for (const el of document.querySelectorAll('*')) {{ \
+			     if (el === document.documentElement || el === document.scrollingElement) continue; \
+			     const s = getComputedStyle(el); \
+			     if ((scrolls(s.overflowY) && el.scrollHeight > el.clientHeight) || \
+			         (scrolls(s.overflowX) && el.scrollWidth > el.clientWidth)) {{ \
+			       el.setAttribute('{EXPAND_ATTR}', ''); n++; \
+			     }} \
+			   }} \
+			   if (n) {{ \
+			     const st = document.createElement('style'); \
+			     st.id = '{EXPAND_ID}'; \
+			     st.textContent = '[{EXPAND_ATTR}] {{ overflow: visible !important; \
+			       height: auto !important; max-height: none !important; }} \
+			       html:has([{EXPAND_ATTR}]) {{ overflow: visible !important; height: auto !important; }}'; \
+			     document.head.appendChild(st); \
+			   }} \
+			   return n; \
+			 }})()"
+		);
+		let n = self
+			.tab
+			.evaluate(&js, false)
+			.map_err(err)?
+			.value
+			.and_then(|v| v.as_u64())
+			.unwrap_or(0);
+		Ok(n > 0)
+	}
+
+	/// Size of the whole document (same source as DevTools' "capture full size
+	/// screenshot"), at least the viewport.
+	fn content_size(&self) -> Result<(f64, f64)> {
 		let metrics = self.tab.call_method(GetLayoutMetrics(None)).map_err(err)?;
 		let content = metrics.css_content_size;
 		let (vw, vh) = (
-			metrics.css_layout_viewport.client_width,
-			metrics.css_layout_viewport.client_height,
+			f64::from(metrics.css_layout_viewport.client_width),
+			f64::from(metrics.css_layout_viewport.client_height),
 		);
-		// When `body` is the scrolling element (html with overflow: hidden), the
-		// layout metrics only report the viewport: ask the page too.
-		let (sw, sh) = self.scroll_size().unwrap_or((0.0, 0.0));
-		let width = content.width.max(f64::from(vw)).max(sw);
-		let height = content.height.max(f64::from(vh)).max(sh);
-
-		// Content of a scrolling `body` is not painted outside the viewport: grow the
-		// viewport to the content height for the capture, then restore it.
-		// This lays the page out on a taller (or wider) viewport, so `vh` units,
-		// fixed elements and height media queries follow the bigger size. It only
-		// happens for such pages, and the result is the same on every run.
-		let grow_x = sw > content.width.max(f64::from(vw)) + 1.0;
-		let grow_y = sh > content.height.max(f64::from(vh)) + 1.0;
-		let body_scrolls = grow_x || grow_y;
-		if body_scrolls {
-			let (dw, dh, scale, mobile) = match self.device {
-				Some(d) => {
-					let (w, h, scale) = d.viewport();
-					(w, h, scale, d == Device::Mobile)
-				}
-				None => (vw, vh, 1.0, false),
-			};
-			let w = if grow_x { sw.ceil() as u32 } else { dw };
-			let h = if grow_y { sh.ceil() as u32 } else { dh };
-			self
-				.tab
-				.call_method(metrics_override(w, h, scale, mobile))
-				.map_err(err)?;
-		}
-		let captured = self.capture(width, height);
-		if body_scrolls {
-			match self.device {
-				Some(d) => {
-					let (w, h, scale) = d.viewport();
-					self
-						.tab
-						.call_method(metrics_override(w, h, scale, d == Device::Mobile))
-						.map_err(err)?;
-				}
-				None => {
-					self
-						.tab
-						.call_method(Emulation::ClearDeviceMetricsOverride(None))
-						.map_err(err)?;
-				}
-			}
-		}
-		captured
+		// The content size includes overflow the page clips with `overflow: hidden`
+		// on the root (or on `body`, which propagates to the viewport): keep that
+		// axis to the viewport so hidden content stays out of the screenshot.
+		let clipped = self
+			.tab
+			.evaluate(
+				"(() => { const h = getComputedStyle(document.documentElement); \
+				 const b = document.body && getComputedStyle(document.body); \
+				 const s = (h.overflowX === 'visible' && h.overflowY === 'visible' && b) ? b : h; \
+				 const c = v => v === 'hidden' || v === 'clip'; \
+				 return (c(s.overflowX) ? 'x' : '') + (c(s.overflowY) ? 'y' : ''); })()",
+				false,
+			)
+			.map_err(err)?
+			.value
+			.and_then(|v| v.as_str().map(str::to_owned))
+			.unwrap_or_default();
+		let width = if clipped.contains('x') {
+			vw
+		} else {
+			content.width.max(vw)
+		};
+		let height = if clipped.contains('y') {
+			vh
+		} else {
+			content.height.max(vh)
+		};
+		Ok((width, height))
 	}
 
 	fn capture(&self, width: f64, height: f64) -> Result<Vec<u8>> {
@@ -337,22 +373,6 @@ impl Page {
 			.map_err(err)?
 			.data;
 		base64::prelude::BASE64_STANDARD.decode(data).map_err(err)
-	}
-
-	/// Largest scroll size of `html` and `body`, in CSS pixels.
-	fn scroll_size(&self) -> Option<(f64, f64)> {
-		let value = self
-			.tab
-			.evaluate(
-				"(() => { const d = document.documentElement, b = document.body || d; \
-				 return Math.max(d.scrollWidth, b.scrollWidth) + ',' + \
-				 Math.max(d.scrollHeight, b.scrollHeight); })()",
-				false,
-			)
-			.ok()?
-			.value?;
-		let (w, h) = value.as_str()?.split_once(',')?;
-		Some((w.parse().ok()?, h.parse().ok()?))
 	}
 
 	/// PNG screenshot of the first element matching `selector`.
