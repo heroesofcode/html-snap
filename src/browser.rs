@@ -65,9 +65,13 @@ const EXPAND_SCROLLERS_JS: &str = r#"(() => {
   const saved = [];
   for (const [el, n] of need) {
     const s = getComputedStyle(el);
-    // Mixing `visible` with `hidden` turns `visible` into `auto`; `clip` keeps it.
-    const ox = n.x || s.overflowX === 'visible' ? 'visible' : 'clip';
-    const oy = n.y || s.overflowY === 'visible' ? 'visible' : 'clip';
+    // An axis that clipped keeps clipping: `hidden` becomes `clip`, because
+    // `visible` next to `hidden` would compute to `auto`. Any other axis
+    // (`visible`, `auto`, `scroll`) becomes `visible`, so the page (html and
+    // body included) still scrolls and is measured in full.
+    const clips = v => v === 'hidden' || v === 'clip';
+    const ox = n.x || !clips(s.overflowX) ? 'visible' : 'clip';
+    const oy = n.y || !clips(s.overflowY) ? 'visible' : 'clip';
     saved.push([el, el.getAttribute('style'), el.scrollLeft, el.scrollTop]);
     el.style.setProperty('overflow-x', ox, 'important');
     el.style.setProperty('overflow-y', oy, 'important');
@@ -86,9 +90,9 @@ const RESTORE_SCROLLERS_JS: &str = r#"(() => {
     if (style === null) el.removeAttribute('style');
     else el.setAttribute('style', style);
   }
+  // `instant`: with `scroll-behavior: smooth` a plain assignment would animate.
   for (const [el, , left, top] of saved) {
-    el.scrollLeft = left;
-    el.scrollTop = top;
+    el.scrollTo({ left, top, behavior: 'instant' });
   }
   delete window.__htmlSnapSaved;
 })()"#;
