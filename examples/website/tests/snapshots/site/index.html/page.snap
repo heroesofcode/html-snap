@@ -1,0 +1,206 @@
+---
+source: site/index.html
+---
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width, initial-scale=1" name="viewport">
+    <title>Brewly · Coffee delivered fresh</title>
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <header class="nav">
+      <a class="logo" href="#">
+        <svg aria-hidden="true" height="28" viewBox="0 0 28 28" width="28">
+          <circle cx="14" cy="14" fill="#6b3e26" r="13"></circle>
+          <path d="M9 11h10v5a5 5 0 0 1-10 0z" fill="#f5e6d3"></path>
+        </svg>
+        Brewly
+      </a>
+      <nav class="links">
+        <a href="#features">Features</a>
+        <a href="#plans">Plans</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="button small" href="#plans">Subscribe</a>
+    </header>
+    <main>
+      <section class="hero">
+        <h1>Coffee roasted this week, at your door</h1>
+        <p>Pick your beans, choose how often, and we ship them fresh from small roasters.</p>
+        <div class="actions">
+          <a class="button" href="#plans">See plans</a>
+          <a class="button ghost" href="#features">How it works</a>
+        </div>
+      </section>
+      <section class="features" id="features">
+        <article>
+          <h3>Fresh roast</h3>
+          <p>Beans leave the roaster less than 5 days before they reach you.</p>
+        </article>
+        <article>
+          <h3>Your schedule</h3>
+          <p>Every week, every two weeks or once a month. Pause anytime.</p>
+        </article>
+        <article>
+          <h3>Free shipping</h3>
+          <p>No minimum order, no delivery fee, anywhere in the country.</p>
+        </article>
+      </section>
+      <section class="plans" id="plans">
+        <h2>Plans</h2>
+        <div class="grid">
+          <div class="plan">
+            <h3>Starter</h3>
+            <p class="price">
+              $12
+              <span>/month</span>
+            </p>
+            <ul>
+              <li>250 g of coffee</li>
+              <li>1 origin</li>
+            </ul>
+            <a class="button ghost" href="#">Choose</a>
+          </div>
+          <div class="plan featured">
+            <span class="badge">Most popular</span>
+            <h3>Daily</h3>
+            <p class="price">
+              $24
+              <span>/month</span>
+            </p>
+            <ul>
+              <li>750 g of coffee</li>
+              <li>2 origins</li>
+              <li>Tasting notes</li>
+            </ul>
+            <a class="button" href="#">Choose</a>
+          </div>
+          <div class="plan">
+            <h3>Office</h3>
+            <p class="price">
+              $59
+              <span>/month</span>
+            </p>
+            <ul>
+              <li>2 kg of coffee</li>
+              <li>Any origin</li>
+            </ul>
+            <a class="button ghost" href="#">Choose</a>
+          </div>
+        </div>
+      </section>
+      <section class="faq" id="faq">
+        <h2>FAQ</h2>
+        <details open="">
+          <summary>Can I change my plan?</summary>
+          <p>Yes, from your account, effective on the next delivery.</p>
+        </details>
+        <details>
+          <summary>Whole bean or ground?</summary>
+          <p>Both. Tell us your brewing method and we grind for it.</p>
+        </details>
+      </section>
+    </main>
+    <footer>
+      <p>
+        ©
+        <span id="year"></span>
+        Brewly. Made for the snapshot example.
+      </p>
+    </footer>
+    <script>
+      // Fixed value so the screenshot does not change every year.
+      document.getElementById("year").textContent = "2026";
+    </script>
+  </body>
+</html>
+
+--- css site/style.css ---
+  :root {
+  --brown: #6b3e26;
+  --cream: #f5e6d3;
+  --ink: #1f1a17;
+  --muted: #6f655e;
+  --line: #e7ddd3;
+  }
+  * { box-sizing: border-box; }
+  body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  background: #fffaf5;
+  line-height: 1.5;
+  }
+  a { color: inherit; text-decoration: none; }
+  .nav {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  padding: 16px 48px;
+  border-bottom: 1px solid var(--line);
+  }
+  .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 20px; }
+  .links { display: flex; gap: 24px; margin-left: auto; color: var(--muted); }
+  .button {
+  display: inline-block;
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: var(--brown);
+  color: white;
+  font-weight: 600;
+  border: 2px solid var(--brown);
+  }
+  .button.small { padding: 8px 16px; }
+  .button.ghost { background: transparent; color: var(--brown); }
+  .hero { text-align: center; padding: 96px 24px 72px; background: var(--cream); }
+  .hero h1 { font-size: 48px; line-height: 1.1; margin: 0 auto 16px; max-width: 720px; }
+  .hero p { font-size: 20px; color: var(--muted); margin: 0 auto 32px; max-width: 560px; }
+  .actions { display: flex; gap: 12px; justify-content: center; }
+  .features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  max-width: 1040px;
+  margin: 64px auto;
+  padding: 0 24px;
+  }
+  .features article { padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: white; }
+  .features h3 { margin: 0 0 8px; }
+  .features p { margin: 0; color: var(--muted); }
+  .plans { max-width: 1040px; margin: 0 auto 64px; padding: 0 24px; }
+  .plans h2, .faq h2 { font-size: 32px; text-align: center; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: start; }
+  .plan { position: relative; padding: 32px 24px; border: 1px solid var(--line); border-radius: 16px; background: white; }
+  .plan.featured { border: 2px solid var(--brown); }
+  .plan h3 { margin: 0; }
+  .price { font-size: 40px; font-weight: 700; margin: 8px 0; }
+  .price span { font-size: 16px; font-weight: 400; color: var(--muted); }
+  .plan ul { padding-left: 20px; color: var(--muted); margin: 0 0 24px; }
+  .badge {
+  position: absolute;
+  top: -12px;
+  right: 24px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--brown);
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  }
+  .faq { max-width: 720px; margin: 0 auto 64px; padding: 0 24px; }
+  .faq details { padding: 16px 0; border-bottom: 1px solid var(--line); }
+  .faq summary { font-weight: 600; cursor: pointer; }
+  .faq p { color: var(--muted); margin: 8px 0 0; }
+  footer { text-align: center; padding: 32px; color: var(--muted); border-top: 1px solid var(--line); }
+  @media (max-width: 640px) {
+  .nav { padding: 12px 16px; gap: 12px; }
+  .links { display: none; }
+  .button.small { margin-left: auto; }
+  .hero { padding: 56px 20px 48px; }
+  .hero h1 { font-size: 32px; }
+  .hero p { font-size: 17px; }
+  .actions { flex-direction: column; align-items: stretch; }
+  .features, .grid { grid-template-columns: 1fr; }
+  }

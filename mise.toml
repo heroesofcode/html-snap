@@ -29,6 +29,9 @@ run = "git cliff -o CHANGELOG.md"
 [tasks.test-browser]
 run = "cargo test -- --ignored"
 
+[tasks.snap]
+run = "cargo run -q --features cli --bin cargo-html-snap -- test"
+
 [tasks.review]
 run = "cargo run -q --features cli --bin cargo-html-snap -- review"
 

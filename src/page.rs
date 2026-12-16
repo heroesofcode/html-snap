@@ -72,6 +72,13 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 	}
 }
 
+/// Full-page screenshot (PNG bytes) of an HTML file on `device`, with no
+/// comparison: to put in a README or send to someone. Used by
+/// `cargo html-snap png`.
+pub fn screenshot(html_path: impl AsRef<Path>, device: Device) -> crate::Result<Vec<u8>> {
+	render(html_path.as_ref(), device)
+}
+
 fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {
 	let browser = shared_browser()?;
 	let page = browser.open_on(&file_url(file)?, device)?;
@@ -88,7 +95,7 @@ fn file_url(path: &Path) -> crate::Result<String> {
 /// Directory for a page's snapshots, mirroring its path so that two different
 /// HTML files never share one: `<crate>/site/index.html` -> `site/index.html`.
 /// Files outside the crate go under `_external/` with their absolute path.
-fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
+pub(crate) fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
 	let (base, rel) = match file.strip_prefix(manifest) {
 		Ok(rel) => (PathBuf::new(), rel),
 		Err(_) => (PathBuf::from("_external"), file),

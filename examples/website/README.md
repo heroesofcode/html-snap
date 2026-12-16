@@ -11,6 +11,7 @@ examples/website/
 └── tests/
     ├── home.rs         # the snapshot tests
     └── snapshots/site/index.html/
+        ├── page.snap   # text snapshot, for `cargo html-snap test`
         ├── desktop.png
         └── mobile.png
 ```
@@ -37,6 +38,12 @@ cargo test
 ```
 
 Both tests pass. Now change something in `site/style.css`, for example `--brown: #6b3e26;` to `--brown: #7a4630;`, and run `cargo test` again: both tests fail, and next to each screenshot you get `*.png.new` (the new one) and `*.diff.png` (what changed, in red).
+
+The same check without the Rust tests and without a browser, against `tests/snapshots/site/index.html/page.snap`:
+
+```sh
+cargo html-snap test
+```
 
 Undo the change and run `cargo html-snap reject`, or keep it and run `cargo html-snap accept`.
 

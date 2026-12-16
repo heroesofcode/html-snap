@@ -14,7 +14,8 @@ use crate::visual::with_suffix;
 
 const SKIP_DIRS: &[&str] = &["target", ".git", "node_modules"];
 
-/// A `.png.new` screenshot waiting to be accepted or rejected.
+/// A `.png.new` screenshot or `.snap.new` text snapshot waiting to be accepted
+/// or rejected.
 #[derive(Debug, Clone)]
 pub struct Pending {
 	/// The snapshot it would replace (may not exist yet).
@@ -45,8 +46,13 @@ impl Pending {
 		Ok(())
 	}
 
-	/// Where to look to compare the screenshots.
+	/// What changed: the diff for a text snapshot, where to look for a screenshot.
 	pub fn describe(&self) -> String {
+		if self.snapshot.extension().is_some_and(|e| e == "snap") {
+			let old = fs::read_to_string(&self.snapshot).unwrap_or_default();
+			let new = fs::read_to_string(&self.pending).unwrap_or_default();
+			return crate::html::diff_text(&old, &new);
+		}
 		let mut out = format!("new:  {}\n", self.pending.display());
 		if self.snapshot.exists() {
 			let _ = writeln!(out, "old:  {}", self.snapshot.display());
@@ -88,7 +94,7 @@ fn walk(dir: &Path, found: &mut Vec<Pending>) -> Result<()> {
 		}
 		if let Some(snapshot) = name
 			.strip_suffix(".new")
-			.filter(|n| n.ends_with(&format!(".{PNG_EXT}")))
+			.filter(|n| n.ends_with(&format!(".{PNG_EXT}")) || n.ends_with(".snap"))
 		{
 			found.push(Pending {
 				snapshot: path.with_file_name(snapshot),
@@ -112,14 +118,18 @@ mod tests {
 		fs::write(snaps.join("desktop.png.new"), b"png").unwrap();
 		fs::write(snaps.join("mobile.png.new"), b"png").unwrap();
 		fs::write(snaps.join("mobile.diff.png"), b"diff").unwrap();
+		fs::write(snaps.join("page.snap.new"), b"<p>x</p>\n").unwrap();
 		fs::write(dir.path().join("target/x.png.new"), b"ignored").unwrap();
 
 		let pending = find_pending(dir.path()).unwrap();
-		assert_eq!(pending.len(), 2);
+		assert_eq!(pending.len(), 3);
 		assert_eq!(
 			pending[1].diff_image().unwrap(),
 			snaps.join("mobile.diff.png")
 		);
+		assert!(pending[2].describe().contains("+<p>x</p>"));
+		pending[2].accept().unwrap();
+		assert!(snaps.join("page.snap").exists());
 
 		pending[0].accept().unwrap();
 		assert!(snaps.join("desktop.png").exists());

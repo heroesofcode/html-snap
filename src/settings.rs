@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 /// What to do when a snapshot is missing or does not match, from `HTML_SNAP_UPDATE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UpdateMode {
+pub enum UpdateMode {
 	/// Write nothing; just fail.
 	No,
 	/// Write a `.new` file next to the snapshot for review, and fail.
@@ -14,7 +14,7 @@ pub(crate) enum UpdateMode {
 
 impl UpdateMode {
 	/// Reads `HTML_SNAP_UPDATE`; defaults to `No` on CI and `New` elsewhere.
-	pub(crate) fn from_env() -> Self {
+	pub fn from_env() -> Self {
 		match std::env::var("HTML_SNAP_UPDATE").as_deref() {
 			Ok("always" | "1" | "true") => Self::Always,
 			Ok("new") => Self::New,

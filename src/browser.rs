@@ -99,7 +99,8 @@ pub enum Device {
 }
 
 impl Device {
-	pub(crate) fn name(self) -> &'static str {
+	/// `"desktop"` or `"mobile"`: the snapshot file name.
+	pub fn name(self) -> &'static str {
 		match self {
 			Self::Desktop => "desktop",
 			Self::Mobile => "mobile",
