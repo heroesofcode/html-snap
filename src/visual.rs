@@ -1,10 +1,9 @@
 use std::fs;
 use std::path::Path;
+use std::path::PathBuf;
 
 use image::Rgba;
 use image::RgbaImage;
-
-use std::path::PathBuf;
 
 use crate::Result;
 use crate::error::IoContext;
@@ -32,6 +31,7 @@ pub(crate) struct VisualDiff {
 impl VisualDiff {
 	pub(crate) fn ratio(&self) -> f64 {
 		let total = u64::from(self.width) * u64::from(self.height);
+
 		if total == 0 {
 			0.0
 		} else {
@@ -78,9 +78,11 @@ pub(crate) fn compare_images(
 				// Corner outside both images: nothing to compare.
 				(None, None) => OUTSIDE_BOTH,
 			};
+
 			if pixel == CHANGED || pixel == OUT_OF_BOUNDS {
 				count += 1;
 			}
+
 			diff.put_pixel(x, y, pixel);
 		}
 	}
@@ -101,6 +103,7 @@ fn pixel_at(img: &RgbaImage, x: u32, y: u32) -> Option<&Rgba<u8>> {
 fn faded(p: &Rgba<u8>) -> Rgba<u8> {
 	let gray = (u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2])) / 3;
 	let v = (200 + gray / 5) as u8;
+
 	Rgba([v, v, v, 255])
 }
 
@@ -127,8 +130,10 @@ pub(crate) fn check(
 	let diff = old
 		.as_ref()
 		.map(|old| compare_images(old, &new, settings.channel_tolerance));
+
 	if diff.as_ref().is_some_and(|d| d.passes(settings)) {
 		cleanup(&pending, &diff_path);
+
 		return Ok(());
 	}
 
@@ -136,6 +141,7 @@ pub(crate) fn check(
 		write_png(&path, png).map_err(|e| e.to_string())?;
 		cleanup(&pending, &diff_path);
 		eprintln!("html-snap: updated {}", path.display());
+
 		return Ok(());
 	}
 
@@ -161,12 +167,15 @@ pub(crate) fn check(
 	if mode == UpdateMode::New {
 		write_png(&pending, png).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
+
 		if let Some(img) = diff.as_ref().map(|d| &d.diff_image) {
 			img.save(&diff_path).map_err(|e| e.to_string())?;
 			msg.push_str(&format!("\nDiff image: {}", diff_path.display()));
 		}
+
 		msg.push_str("\nRun `cargo html-snap review` to accept or reject it.");
 	}
+
 	Err(msg)
 }
 
@@ -174,6 +183,7 @@ pub(crate) fn check(
 pub(crate) fn pending_path(path: &Path) -> PathBuf {
 	let mut s = path.as_os_str().to_owned();
 	s.push(".new");
+
 	PathBuf::from(s)
 }
 
@@ -182,6 +192,7 @@ pub(crate) fn with_suffix(base: &Path, suffix: &str) -> std::path::PathBuf {
 	let mut s = base.as_os_str().to_owned();
 	s.push(".");
 	s.push(suffix);
+
 	s.into()
 }
 
@@ -189,6 +200,7 @@ fn write_png(path: &Path, png: &[u8]) -> Result<()> {
 	if let Some(dir) = path.parent() {
 		fs::create_dir_all(dir).at(dir)?;
 	}
+
 	fs::write(path, png).at(path)
 }
 
@@ -210,6 +222,7 @@ mod tests {
 	fn encode(img: &RgbaImage) -> Vec<u8> {
 		let mut buf = Cursor::new(Vec::new());
 		img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+
 		buf.into_inner()
 	}
 
@@ -230,6 +243,7 @@ mod tests {
 		let d = compare_images(&a, &b, 8);
 		assert_eq!(d.diff_pixels, 1);
 		assert!(!d.passes(&VisualSettings::default()));
+
 		let lenient = VisualSettings {
 			max_diff_ratio: 0.01,
 			..VisualSettings::default()
@@ -241,6 +255,7 @@ mod tests {
 	fn size_mismatch_fails_with_diff_image() {
 		let d = compare_images(&solid(2, 2, [0; 4]), &solid(3, 2, [0; 4]), 255);
 		assert!(d.size_mismatch);
+
 		let anything = VisualSettings {
 			max_diff_ratio: 1.0,
 			..VisualSettings::default()
@@ -285,6 +300,7 @@ mod tests {
 		)
 		.unwrap_err();
 		assert!(err.contains("4x4 -> 6x4"), "{err}");
+
 		let diff = image::open(dir.path().join("mod__resized.diff.png")).unwrap();
 		assert_eq!((diff.width(), diff.height()), (6, 4));
 	}

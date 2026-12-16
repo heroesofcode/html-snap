@@ -195,6 +195,7 @@ impl Browser {
 			.build()
 			.map_err(err)?;
 		let inner = headless_chrome::Browser::new(options).map_err(err)?;
+
 		Ok(Self { inner })
 	}
 
@@ -203,12 +204,15 @@ impl Browser {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
 		};
+
 		let tab = &page.tab;
 		let (width, height, scale) = device.viewport();
 		let mobile = device == Device::Mobile;
+
 		tab
 			.call_method(metrics_override(width, height, scale, mobile))
 			.map_err(err)?;
+
 		if mobile {
 			tab
 				.call_method(Emulation::SetTouchEmulationEnabled {
@@ -217,6 +221,7 @@ impl Browser {
 				})
 				.map_err(err)?;
 		}
+
 		if let Some(ua) = device.user_agent() {
 			tab
 				.call_method(Emulation::SetUserAgentOverride {
@@ -227,7 +232,9 @@ impl Browser {
 				})
 				.map_err(err)?;
 		}
+
 		page.load(url)?;
+
 		Ok(page)
 	}
 }
@@ -238,6 +245,7 @@ impl Page {
 		tab.set_default_timeout(Duration::from_secs(30));
 		tab.navigate_to(url).map_err(err)?;
 		tab.wait_until_navigated().map_err(err)?;
+
 		self.stabilize()
 	}
 }
@@ -264,13 +272,16 @@ impl Page {
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
 		let shot = self.content_size().and_then(|(w, h)| self.capture(w, h));
+
 		if expanded {
 			let restored = self.eval(RESTORE_SCROLLERS_JS);
 			// Report the capture error first; a failed restore only matters after.
 			let png = shot?;
 			restored?;
+
 			return Ok(png);
 		}
+
 		shot
 	}
 
@@ -324,11 +335,13 @@ impl Page {
 		} else {
 			content.width.max(vw)
 		};
+
 		let height = if clipped.contains('y') {
 			vh
 		} else {
 			content.height.max(vh)
 		};
+
 		Ok((width, height))
 	}
 
@@ -369,6 +382,7 @@ impl Page {
              }})()",
 			css = STABILIZE_CSS
 		);
+
 		self.eval(&js)
 	}
 }
