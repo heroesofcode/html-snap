@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Brewly · Coffee delivered fresh</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <header class="nav">
+      <a class="logo" href="#">
+        <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+          <circle cx="14" cy="14" r="13" fill="#6b3e26"/>
+          <path d="M9 11h10v5a5 5 0 0 1-10 0z" fill="#f5e6d3"/>
+        </svg>
+        Brewly
+      </a>
+      <nav class="links">
+        <a href="#features">Features</a>
+        <a href="#plans">Plans</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="button small" href="#plans">Subscribe</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Coffee roasted this week, at your door</h1>
+        <p>Pick your beans, choose how often, and we ship them fresh from small roasters.</p>
+        <div class="actions">
+          <a class="button" href="#plans">See plans</a>
+          <a class="button ghost" href="#features">How it works</a>
+        </div>
+      </section>
+
+      <section id="features" class="features">
+        <article>
+          <h3>Fresh roast</h3>
+          <p>Beans leave the roaster less than 5 days before they reach you.</p>
+        </article>
+        <article>
+          <h3>Your schedule</h3>
+          <p>Every week, every two weeks or once a month. Pause anytime.</p>
+        </article>
+        <article>
+          <h3>Free shipping</h3>
+          <p>No minimum order, no delivery fee, anywhere in the country.</p>
+        </article>
+      </section>
+
+      <section id="plans" class="plans">
+        <h2>Plans</h2>
+        <div class="grid">
+          <div class="plan">
+            <h3>Starter</h3>
+            <p class="price">$12<span>/month</span></p>
+            <ul>
+              <li>250 g of coffee</li>
+              <li>1 origin</li>
+            </ul>
+            <a class="button ghost" href="#">Choose</a>
+          </div>
+          <div class="plan featured">
+            <span class="badge">Most popular</span>
+            <h3>Daily</h3>
+            <p class="price">$24<span>/month</span></p>
+            <ul>
+              <li>750 g of coffee</li>
+              <li>2 origins</li>
+              <li>Tasting notes</li>
+            </ul>
+            <a class="button" href="#">Choose</a>
+          </div>
+          <div class="plan">
+            <h3>Office</h3>
+            <p class="price">$59<span>/month</span></p>
+            <ul>
+              <li>2 kg of coffee</li>
+              <li>Any origin</li>
+            </ul>
+            <a class="button ghost" href="#">Choose</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="faq">
+        <h2>FAQ</h2>
+        <details open>
+          <summary>Can I change my plan?</summary>
+          <p>Yes, from your account, effective on the next delivery.</p>
+        </details>
+        <details>
+          <summary>Whole bean or ground?</summary>
+          <p>Both. Tell us your brewing method and we grind for it.</p>
+        </details>
+      </section>
+    </main>
+
+    <footer>
+      <p>© <span id="year"></span> Brewly. Made for the snapshot example.</p>
+    </footer>
+
+    <script>
+      // Fixed value so the screenshot does not change every year.
+      document.getElementById("year").textContent = "2026";
+    </script>
+  </body>
+</html>

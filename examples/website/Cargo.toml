@@ -1,0 +1,9 @@
+[package]
+name = "website-example"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+# In your project: html-snap = { git = "https://github.com/heroesofcode/html-snap" }
+html-snap = { path = "../.." }
