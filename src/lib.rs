@@ -26,6 +26,7 @@
 
 mod browser;
 mod error;
+mod html;
 mod page;
 pub mod review;
 mod settings;
@@ -34,4 +35,10 @@ mod visual;
 pub use browser::Device;
 pub use error::Error;
 pub use error::Result;
+pub use html::SNAP_FILE;
+pub use html::check_html_snapshot;
+pub use html::diff_text;
+pub use html::html_snapshot;
 pub use page::assert_page_snapshot;
+pub use page::screenshot;
+pub use settings::UpdateMode;
