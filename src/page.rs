@@ -1,4 +1,4 @@
-//! One-call page snapshots: DOM and screenshot of an HTML file on a device.
+//! One-call page snapshots: a full-page screenshot of an HTML file on a device.
 
 use std::path::Component;
 use std::path::Path;
@@ -7,14 +7,12 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 
-use crate::Settings;
-use crate::UpdateMode;
-use crate::VisualSettings;
 use crate::browser::Browser;
 pub use crate::browser::Device;
-use crate::normalize_html;
+use crate::error::IoContext;
+use crate::settings::UpdateMode;
+use crate::settings::VisualSettings;
 use crate::settings::snapshot_dir_for;
-use crate::source::file_url;
 
 /// Browser shared by the tests running at the same time. It is dropped (and
 /// Chrome closed, its temporary profile removed) when the last one finishes,
@@ -31,16 +29,12 @@ fn shared_browser() -> crate::Result<Arc<Browser>> {
 	Ok(browser)
 }
 
-/// Renders an HTML file in headless Chrome on `device` and checks two snapshots,
-/// stored in `snapshots/` next to the test file:
+/// Renders an HTML file in headless Chrome on `device`, takes a screenshot of
+/// the whole page and compares it with the one stored in `snapshots/` next to
+/// the test file, in a folder named after the HTML path: `site/index.html` on
+/// mobile is `snapshots/site/index.html/mobile.png`.
 ///
-/// - `<html path>/<device>.html.snap`: the DOM after JavaScript ran;
-/// - `<html path>/<device>.png`: a screenshot of the whole page.
-///
-/// For example `site/index.html` on mobile gives
-/// `snapshots/site/index.html/mobile.png`.
-///
-/// Fails on any change: markup, text, color, font, spacing, size.
+/// Fails if anything on screen changed: text, color, font, spacing, size.
 ///
 /// `html_path` is relative to the crate root (where `Cargo.toml` is).
 ///
@@ -67,36 +61,28 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 	let dir = snapshot_dir_for(&manifest, caller.file()).join(snapshot_subdir(&manifest, &file));
 	let name = device.name();
 
-	let (html, png) = match render(&file, device) {
-		Ok(r) => r,
+	let png = match render(&file, device) {
+		Ok(png) => png,
 		Err(e) => panic!("html-snap: could not render {}: {e}", file.display()),
 	};
 
-	let normalized = match normalize_html(&html, &Settings::default()) {
-		Ok(n) => n,
-		Err(e) => panic!("html-snap: could not normalize HTML: {e}"),
-	};
 	let mode = UpdateMode::from_env();
-
-	// Check both before failing, so both `.new` files get written.
-	let dom = crate::dom::check(
-		&dir.join(format!("{name}.{}", crate::dom::HTML_EXT)),
-		caller.file(),
-		&normalized,
-		mode,
-	);
-	let visual = crate::visual::check(&dir.join(name), &png, &VisualSettings::default(), mode);
-
-	let errors: Vec<String> = [dom, visual].into_iter().filter_map(Result::err).collect();
-	if !errors.is_empty() {
-		panic!("{}", errors.join("\n\n"));
+	if let Err(msg) = crate::visual::check(&dir.join(name), &png, &VisualSettings::default(), mode) {
+		panic!("{msg}");
 	}
 }
 
-fn render(file: &Path, device: Device) -> crate::Result<(String, Vec<u8>)> {
+fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {
 	let browser = shared_browser()?;
 	let page = browser.open_on(&file_url(file)?, device)?;
-	Ok((page.html()?, page.full_screenshot()?))
+	page.full_screenshot()
+}
+
+/// `file://` URL for a local file. Works with Unix and Windows paths; special
+/// characters are percent-encoded.
+fn file_url(path: &Path) -> crate::Result<String> {
+	let abs = path.canonicalize().at(path)?;
+	Ok(path_to_file_url(&abs.to_string_lossy()))
 }
 
 /// Directory for a page's snapshots, mirroring its path so that two different
@@ -119,6 +105,40 @@ fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
 					.replace([':', '\\', '?'], ""),
 			),
 			Component::RootDir | Component::CurDir => {}
+		}
+	}
+	out
+}
+
+/// Converts an absolute path string to a `file://` URL.
+fn path_to_file_url(path: &str) -> String {
+	// Windows `canonicalize` returns verbatim paths: `\\?\C:\dir`, `\\?\UNC\server\share`.
+	let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+		format!(r"\\{unc}")
+	} else {
+		path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+	};
+	let path = path.replace('\\', "/");
+
+	let path = if let Some(unc) = path.strip_prefix("//") {
+		// UNC share: the server becomes the URL host.
+		format!("//{unc}")
+	} else if path.as_bytes().get(1) == Some(&b':') {
+		// Drive letter: `C:/dir` -> `/C:/dir`.
+		format!("///{path}")
+	} else {
+		format!("//{path}")
+	};
+	format!("file:{}", percent_encode(&path))
+}
+fn percent_encode(s: &str) -> String {
+	let mut out = String::with_capacity(s.len());
+	for b in s.bytes() {
+		match b {
+			b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+				out.push(b as char)
+			}
+			_ => out.push_str(&format!("%{b:02X}")),
 		}
 	}
 	out
@@ -163,6 +183,43 @@ mod tests {
 		assert_eq!(
 			snapshot_subdir(Path::new("/repo"), Path::new("/other/page.html")),
 			Path::new("_external/other/page.html")
+		);
+	}
+
+	#[test]
+	fn unix_paths() {
+		assert_eq!(
+			path_to_file_url("/home/me/site/index.html"),
+			"file:///home/me/site/index.html"
+		);
+		assert_eq!(
+			path_to_file_url("/tmp/my site/ção.html"),
+			"file:///tmp/my%20site/%C3%A7%C3%A3o.html"
+		);
+	}
+
+	#[test]
+	fn windows_paths() {
+		assert_eq!(
+			path_to_file_url(r"\\?\C:\Users\me\index.html"),
+			"file:///C:/Users/me/index.html"
+		);
+		assert_eq!(
+			path_to_file_url(r"C:\My Site\a.html"),
+			"file:///C:/My%20Site/a.html"
+		);
+		assert_eq!(
+			path_to_file_url(r"\\?\UNC\server\share\a.html"),
+			"file://server/share/a.html"
+		);
+	}
+
+	#[test]
+	fn file_url_resolves_relative_paths() {
+		let url = file_url(Path::new("tests/fixtures/counter.html")).unwrap();
+		assert!(
+			url.starts_with("file://") && url.ends_with("/tests/fixtures/counter.html"),
+			"{url}"
 		);
 	}
 }
