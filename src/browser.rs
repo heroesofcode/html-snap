@@ -149,13 +149,22 @@ impl Browser {
 
 	/// Opens `url` in a new tab and waits for it to load.
 	pub fn open(&self, url: &str) -> Result<Page> {
-		let tab = self.inner.new_tab().map_err(err)?;
-		Self::load(tab, url, None)
+		// Wrapped right away so the tab is closed even if loading fails.
+		let page = Page {
+			tab: self.inner.new_tab().map_err(err)?,
+			device: None,
+		};
+		page.load(url)?;
+		Ok(page)
 	}
 
 	/// Opens `url` emulating `device` (viewport, pixel density, user agent, touch).
 	pub fn open_on(&self, url: &str, device: Device) -> Result<Page> {
-		let tab = self.inner.new_tab().map_err(err)?;
+		let page = Page {
+			tab: self.inner.new_tab().map_err(err)?,
+			device: Some(device),
+		};
+		let tab = &page.tab;
 		let (width, height, scale) = device.viewport();
 		let mobile = device == Device::Mobile;
 		tab
@@ -179,16 +188,18 @@ impl Browser {
 				})
 				.map_err(err)?;
 		}
-		Self::load(tab, url, Some(device))
+		page.load(url)?;
+		Ok(page)
 	}
+}
 
-	fn load(tab: Arc<Tab>, url: &str, device: Option<Device>) -> Result<Page> {
+impl Page {
+	fn load(&self, url: &str) -> Result<()> {
+		let tab = &self.tab;
 		tab.set_default_timeout(Duration::from_secs(30));
 		tab.navigate_to(url).map_err(err)?;
 		tab.wait_until_navigated().map_err(err)?;
-		let page = Page { tab, device };
-		page.stabilize()?;
-		Ok(page)
+		self.stabilize()
 	}
 }
 
@@ -242,6 +253,11 @@ impl Page {
 	}
 
 	/// PNG screenshot of the whole page, including what is below the fold.
+	///
+	/// When `body` (not the document) is the scrolling element, its content is
+	/// only painted inside the viewport, so the viewport is grown to the content
+	/// size for the capture and restored afterwards. For those pages, `vh`
+	/// units, fixed elements and height media queries follow the larger size.
 	pub fn full_screenshot(&self) -> Result<Vec<u8>> {
 		// Same source as DevTools' "capture full size screenshot": the size of the
 		// whole scrollable content, whichever element scrolls.
@@ -259,15 +275,25 @@ impl Page {
 
 		// Content of a scrolling `body` is not painted outside the viewport: grow the
 		// viewport to the content height for the capture, then restore it.
-		let body_scrolls = sh > content.height.max(f64::from(vh)) + 1.0;
+		// This lays the page out on a taller (or wider) viewport, so `vh` units,
+		// fixed elements and height media queries follow the bigger size. It only
+		// happens for such pages, and the result is the same on every run.
+		let grow_x = sw > content.width.max(f64::from(vw)) + 1.0;
+		let grow_y = sh > content.height.max(f64::from(vh)) + 1.0;
+		let body_scrolls = grow_x || grow_y;
 		if body_scrolls {
-			let (w, scale, mobile) = match self.device {
-				Some(d) => (d.viewport().0, d.viewport().2, d == Device::Mobile),
-				None => (vw, 1.0, false),
+			let (dw, dh, scale, mobile) = match self.device {
+				Some(d) => {
+					let (w, h, scale) = d.viewport();
+					(w, h, scale, d == Device::Mobile)
+				}
+				None => (vw, vh, 1.0, false),
 			};
+			let w = if grow_x { sw.ceil() as u32 } else { dw };
+			let h = if grow_y { sh.ceil() as u32 } else { dh };
 			self
 				.tab
-				.call_method(metrics_override(w, sh.ceil() as u32, scale, mobile))
+				.call_method(metrics_override(w, h, scale, mobile))
 				.map_err(err)?;
 		}
 		let captured = self.capture(width, height);
