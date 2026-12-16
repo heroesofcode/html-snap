@@ -5,16 +5,16 @@ run = "cargo clippy --all-targets --all-features"
 run = "cargo build --release"
 
 [tasks.build]
-run = "cargo build"
+run = "cargo build --all-features"
 
 [tasks.cli]
-run = "cargo run"
+run = "cargo run -q --features cli --bin cargo-html-snap --"
 
 [tasks.test]
-run = "cargo test"
+run = "cargo test --all-features"
 
 [tasks.check]
-run = "cargo check"
+run = "cargo check --all-features"
 
 [tasks.doc]
 run = "cargo doc --no-deps"
