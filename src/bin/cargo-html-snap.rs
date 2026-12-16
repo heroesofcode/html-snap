@@ -110,21 +110,27 @@ fn main() -> Result<ExitCode> {
 			} else {
 				UpdateMode::from_env()
 			};
+
 			let ok = test(&cli.root, paths, snapshots, mode)?;
+
 			if *review && !ok {
 				let pending = find_pending(&cli.root)?;
+
 				if !pending.is_empty() {
 					self::review(&pending)?;
 				}
 			}
+
 			ok
 		}
 		Command::Png { paths, device, out } => {
 			png(&cli.root, paths, device, out)?;
+
 			true
 		}
 		command => {
 			manage_pending(&cli.root, command)?;
+
 			true
 		}
 	};
@@ -139,11 +145,13 @@ fn main() -> Result<ExitCode> {
 fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> Result<bool> {
 	let snapshots = root.join(snapshots);
 	let pages = find_pages(root, paths, &snapshots)?;
+
 	if pages.is_empty() {
 		anyhow::bail!("no .html files found");
 	}
 
 	let (mut passed, mut failed) = (0, 0);
+
 	for page in &pages {
 		match check_html_snapshot(root, page, &snapshots, mode) {
 			Ok(()) => {
@@ -156,7 +164,9 @@ fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> R
 			}
 		}
 	}
+
 	println!("\n{passed} passed, {failed} failed");
+
 	Ok(failed == 0)
 }
 
@@ -167,20 +177,25 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 	} else {
 		devices.iter().map(|&d| d.into()).collect()
 	};
+
 	std::fs::create_dir_all(out)?;
+
 	for page in paths {
 		let stem = page.file_stem().unwrap_or_default().to_string_lossy();
+
 		for &device in &devices {
 			let bytes = screenshot(root.join(page), device).map_err(|e| {
 				anyhow::anyhow!(
 					"{e}\n`png` needs Chrome or Chromium; set CHROME to its binary if it is not found"
 				)
 			})?;
+
 			let file = out.join(format!("{stem}-{}.png", device.name()));
 			std::fs::write(&file, bytes)?;
 			println!("saved {}", file.display());
 		}
 	}
+
 	Ok(())
 }
 
@@ -192,9 +207,12 @@ fn find_pages(root: &Path, paths: &[PathBuf], snapshots: &Path) -> Result<Vec<Pa
 	} else {
 		paths.to_vec()
 	};
+
 	let mut pages = Vec::new();
+
 	for path in roots {
 		let full = root.join(&path);
+
 		if full.is_dir() {
 			walk_html(root, &full, snapshots, &mut pages)?;
 		} else if full.is_file() {
@@ -203,8 +221,10 @@ fn find_pages(root: &Path, paths: &[PathBuf], snapshots: &Path) -> Result<Vec<Pa
 			anyhow::bail!("not found: {}", full.display());
 		}
 	}
+
 	pages.sort();
 	pages.dedup();
+
 	Ok(pages)
 }
 
@@ -212,6 +232,7 @@ fn walk_html(root: &Path, dir: &Path, snapshots: &Path, out: &mut Vec<PathBuf>) 
 	for entry in std::fs::read_dir(dir)? {
 		let path = entry?.path();
 		let name = path.file_name().unwrap_or_default().to_string_lossy();
+
 		if path.is_dir() {
 			if !SKIP_DIRS.contains(&name.as_ref()) && !name.starts_with('.') && path != snapshots {
 				walk_html(root, &path, snapshots, out)?;
@@ -220,6 +241,7 @@ fn walk_html(root: &Path, dir: &Path, snapshots: &Path, out: &mut Vec<PathBuf>) 
 			out.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
 		}
 	}
+
 	Ok(())
 }
 
@@ -229,6 +251,7 @@ fn manage_pending(root: &Path, command: &Command) -> Result<()> {
 
 	if pending.is_empty() {
 		println!("No pending snapshots.");
+
 		return Ok(());
 	}
 
@@ -253,6 +276,7 @@ fn manage_pending(root: &Path, command: &Command) -> Result<()> {
 		}
 		Command::Review => review(&pending)?,
 	}
+
 	Ok(())
 }
 
@@ -262,19 +286,25 @@ fn review(pending: &[Pending]) -> Result<()> {
 
 	for (i, p) in pending.iter().enumerate() {
 		println!("\n[{}/{}] {}", i + 1, pending.len(), p.snapshot.display());
+
 		if !p.snapshot.exists() {
 			println!("(new snapshot)");
 		}
+
 		print!("{}", p.describe());
 
 		loop {
 			print!("[a]ccept, [r]eject, [s]kip? ");
 			std::io::stdout().flush()?;
+
 			let mut line = String::new();
+
 			if stdin.lock().read_line(&mut line)? == 0 {
 				println!();
+
 				return Ok(());
 			}
+
 			match line.trim() {
 				"a" => {
 					p.accept()?;
@@ -287,9 +317,12 @@ fn review(pending: &[Pending]) -> Result<()> {
 				"s" => skipped += 1,
 				_ => continue,
 			}
+
 			break;
 		}
 	}
+
 	println!("\n{accepted} accepted, {rejected} rejected, {skipped} skipped");
+
 	Ok(())
 }

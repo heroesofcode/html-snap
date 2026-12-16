@@ -21,11 +21,14 @@ static BROWSER: Mutex<Weak<Browser>> = Mutex::new(Weak::new());
 
 fn shared_browser() -> crate::Result<Arc<Browser>> {
 	let mut slot = BROWSER.lock().unwrap_or_else(|e| e.into_inner());
+
 	if let Some(browser) = slot.upgrade() {
 		return Ok(browser);
 	}
+
 	let browser = Arc::new(Browser::launch()?);
 	*slot = Arc::downgrade(&browser);
+
 	Ok(browser)
 }
 
@@ -67,6 +70,7 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 	};
 
 	let mode = UpdateMode::from_env();
+
 	if let Err(msg) = crate::visual::check(&dir.join(name), &png, &VisualSettings::default(), mode) {
 		panic!("{msg}");
 	}
@@ -82,6 +86,7 @@ pub fn screenshot(html_path: impl AsRef<Path>, device: Device) -> crate::Result<
 fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {
 	let browser = shared_browser()?;
 	let page = browser.open_on(&file_url(file)?, device)?;
+
 	page.full_screenshot()
 }
 
@@ -89,6 +94,7 @@ fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {
 /// characters are percent-encoded.
 fn file_url(path: &Path) -> crate::Result<String> {
 	let abs = path.canonicalize().at(path)?;
+
 	Ok(path_to_file_url(&abs.to_string_lossy()))
 }
 
@@ -100,7 +106,9 @@ pub(crate) fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
 		Ok(rel) => (PathBuf::new(), rel),
 		Err(_) => (PathBuf::from("_external"), file),
 	};
+
 	let mut out = base;
+
 	for component in rel.components() {
 		match component {
 			Component::Normal(part) => out.push(part),
@@ -114,6 +122,7 @@ pub(crate) fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
 			Component::RootDir | Component::CurDir => {}
 		}
 	}
+
 	out
 }
 
@@ -125,6 +134,7 @@ fn path_to_file_url(path: &str) -> String {
 	} else {
 		path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
 	};
+
 	let path = path.replace('\\', "/");
 
 	let path = if let Some(unc) = path.strip_prefix("//") {
@@ -136,10 +146,13 @@ fn path_to_file_url(path: &str) -> String {
 	} else {
 		format!("//{path}")
 	};
+
 	format!("file:{}", percent_encode(&path))
 }
+
 fn percent_encode(s: &str) -> String {
 	let mut out = String::with_capacity(s.len());
+
 	for b in s.bytes() {
 		match b {
 			b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
@@ -148,6 +161,7 @@ fn percent_encode(s: &str) -> String {
 			_ => out.push_str(&format!("%{b:02X}")),
 		}
 	}
+
 	out
 }
 
@@ -178,6 +192,7 @@ mod tests {
 			"/repo/foo/bar.html",
 		]
 		.map(|p| snapshot_subdir(m, Path::new(p)));
+
 		for (i, a) in names.iter().enumerate() {
 			for b in &names[i + 1..] {
 				assert_ne!(a, b);

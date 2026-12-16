@@ -29,6 +29,7 @@ impl Pending {
 	pub fn diff_image(&self) -> Option<PathBuf> {
 		let s = self.snapshot.to_str()?;
 		let base = s.strip_suffix(&format!(".{PNG_EXT}"))?;
+
 		Some(with_suffix(Path::new(base), DIFF_SUFFIX))
 	}
 
@@ -36,6 +37,7 @@ impl Pending {
 	pub fn accept(&self) -> Result<()> {
 		fs::rename(&self.pending, &self.snapshot).at(&self.pending)?;
 		self.remove_diff_image();
+
 		Ok(())
 	}
 
@@ -43,6 +45,7 @@ impl Pending {
 	pub fn reject(&self) -> Result<()> {
 		fs::remove_file(&self.pending).at(&self.pending)?;
 		self.remove_diff_image();
+
 		Ok(())
 	}
 
@@ -51,15 +54,20 @@ impl Pending {
 		if self.snapshot.extension().is_some_and(|e| e == "snap") {
 			let old = fs::read_to_string(&self.snapshot).unwrap_or_default();
 			let new = fs::read_to_string(&self.pending).unwrap_or_default();
+
 			return crate::html::diff_text(&old, &new);
 		}
+
 		let mut out = format!("new:  {}\n", self.pending.display());
+
 		if self.snapshot.exists() {
 			let _ = writeln!(out, "old:  {}", self.snapshot.display());
 		}
+
 		if let Some(diff) = self.diff_image().filter(|p| p.exists()) {
 			let _ = writeln!(out, "diff: {}", diff.display());
 		}
+
 		out
 	}
 
@@ -76,6 +84,7 @@ pub fn find_pending(root: &Path) -> Result<Vec<Pending>> {
 	let mut found = Vec::new();
 	walk(root, &mut found)?;
 	found.sort_by(|a, b| a.pending.cmp(&b.pending));
+
 	Ok(found)
 }
 
@@ -90,8 +99,10 @@ fn walk(dir: &Path, found: &mut Vec<Pending>) -> Result<()> {
 			if !SKIP_DIRS.contains(&name.as_str()) {
 				walk(&path, found)?;
 			}
+
 			continue;
 		}
+
 		if let Some(snapshot) = name
 			.strip_suffix(".new")
 			.filter(|n| n.ends_with(&format!(".{PNG_EXT}")) || n.ends_with(".snap"))
@@ -102,6 +113,7 @@ fn walk(dir: &Path, found: &mut Vec<Pending>) -> Result<()> {
 			});
 		}
 	}
+
 	Ok(())
 }
 

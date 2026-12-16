@@ -40,19 +40,23 @@ pub fn html_snapshot(root: &Path, html_path: &Path) -> Result<String> {
 	let doc = Html::parse_document(&source);
 
 	let mut out = format!("---\nsource: {}\n---\n", slash(html_path));
+
 	for child in doc.tree.root().children() {
 		print_node(child, 0, &mut out);
 	}
 
 	let dir = file.parent().unwrap_or(root);
+
 	for (label, path) in local_assets(&doc, dir) {
 		let shown = path.strip_prefix(root).unwrap_or(&path);
 		out.push_str(&format!("\n--- {label} {} ---\n", slash(shown)));
+
 		match fs::read_to_string(&path) {
 			Ok(text) => push_lines(&text, 1, &mut out),
 			Err(_) => out.push_str("  (missing)\n"),
 		}
 	}
+
 	Ok(out)
 }
 
@@ -79,12 +83,15 @@ pub fn check_html_snapshot(
 
 	if old.as_deref() == Some(new.as_str()) {
 		let _ = fs::remove_file(&pending);
+
 		return Ok(());
 	}
+
 	if mode == UpdateMode::Always {
 		write(&path, &new).map_err(|e| e.to_string())?;
 		let _ = fs::remove_file(&pending);
 		eprintln!("html-snap: updated {}", path.display());
+
 		return Ok(());
 	}
 
@@ -96,11 +103,13 @@ pub fn check_html_snapshot(
 			diff_text(old, &new)
 		),
 	};
+
 	if mode == UpdateMode::New {
 		write(&pending, &new).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
 		msg.push_str("\nRun `cargo html-snap review` to accept or reject it.");
 	}
+
 	Err(msg)
 }
 
@@ -115,10 +124,12 @@ pub fn diff_text(old: &str, new: &str) -> String {
 
 fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String) {
 	let pad = "  ".repeat(depth);
+
 	match node.value() {
 		Node::Doctype(d) => out.push_str(&format!("<!DOCTYPE {}>\n", d.name())),
 		Node::Text(t) => {
 			let text = collapse(t);
+
 			if !text.is_empty() {
 				out.push_str(&format!("{pad}{}\n", escape(&text)));
 			}
@@ -126,14 +137,18 @@ fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String)
 		Node::Element(el) => {
 			let open = open_tag(el);
 			let name = el.name();
+
 			if VOID.contains(&name) {
 				out.push_str(&format!("{pad}{open}\n"));
+
 				return;
 			}
+
 			if RAW.contains(&name) {
 				let text: String = ElementRef::wrap(node)
 					.map(|e| e.text().collect())
 					.unwrap_or_default();
+
 				if text.trim().is_empty() {
 					out.push_str(&format!("{pad}{open}</{name}>\n"));
 				} else {
@@ -141,6 +156,7 @@ fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String)
 					push_lines(&text, depth + 1, out);
 					out.push_str(&format!("{pad}</{name}>\n"));
 				}
+
 				return;
 			}
 
@@ -152,6 +168,7 @@ fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String)
 					_ => true,
 				})
 				.collect();
+
 			match children.as_slice() {
 				[] => out.push_str(&format!("{pad}{open}</{name}>\n")),
 				[only] if only.value().is_text() => {
@@ -164,9 +181,11 @@ fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String)
 				}
 				_ => {
 					out.push_str(&format!("{pad}{open}\n"));
+
 					for child in children {
 						print_node(child, depth + 1, out);
 					}
+
 					out.push_str(&format!("{pad}</{name}>\n"));
 				}
 			}
@@ -183,14 +202,18 @@ fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String)
 fn open_tag(el: &Element) -> String {
 	let mut attrs: Vec<_> = el.attrs().collect();
 	attrs.sort();
+
 	let mut tag = format!("<{}", el.name());
+
 	for (key, value) in attrs {
 		tag.push_str(&format!(
 			" {key}=\"{}\"",
 			escape(value).replace('"', "&quot;")
 		));
 	}
+
 	tag.push('>');
+
 	tag
 }
 
@@ -204,8 +227,10 @@ fn local_assets(doc: &Html, dir: &Path) -> Vec<(&'static str, PathBuf)> {
 				"link" => ("css", el.value().attr("href")?),
 				_ => ("js", el.value().attr("src")?),
 			};
+
 			let url = url.split(['?', '#']).next().unwrap_or(url);
 			let remote = url.is_empty() || url.starts_with("//") || url.contains("://");
+
 			(!remote && !url.starts_with("data:")).then(|| (label, dir.join(url.trim_start_matches('/'))))
 		})
 		.collect()
@@ -214,6 +239,7 @@ fn local_assets(doc: &Html, dir: &Path) -> Vec<(&'static str, PathBuf)> {
 /// Each non-blank line, trimmed and indented.
 fn push_lines(text: &str, depth: usize, out: &mut String) {
 	let pad = "  ".repeat(depth);
+
 	for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
 		out.push_str(&format!("{pad}{line}\n"));
 	}
@@ -238,6 +264,7 @@ fn write(path: &Path, text: &str) -> Result<()> {
 	if let Some(dir) = path.parent() {
 		fs::create_dir_all(dir).at(dir)?;
 	}
+
 	fs::write(path, text).at(path)
 }
 
@@ -248,6 +275,7 @@ mod tests {
 	fn snap(html: &str) -> String {
 		let dir = tempfile::tempdir().unwrap();
 		fs::write(dir.path().join("a.html"), html).unwrap();
+
 		html_snapshot(dir.path(), Path::new("a.html")).unwrap()
 	}
 
@@ -282,6 +310,7 @@ mod tests {
 			"body {\n  color: red;\n}\n",
 		)
 		.unwrap();
+
 		let s = html_snapshot(dir.path(), Path::new("site/index.html")).unwrap();
 		assert!(
 			s.contains("--- css site/style.css ---\n  body {\n  color: red;\n  }\n"),
@@ -296,6 +325,7 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		let root = dir.path();
 		fs::write(root.join("a.html"), "<p>one</p>").unwrap();
+
 		let snaps = root.join("snaps");
 		let page = Path::new("a.html");
 
@@ -308,6 +338,7 @@ mod tests {
 		check_html_snapshot(root, page, &snaps, UpdateMode::No).unwrap();
 
 		fs::write(root.join("a.html"), "<p>two</p>").unwrap();
+
 		let err = check_html_snapshot(root, page, &snaps, UpdateMode::No).unwrap_err();
 		assert!(
 			err.contains("-  <p>one</p>") || err.contains("-<p>one</p>") || err.contains("one"),
