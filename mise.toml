@@ -31,3 +31,6 @@ run = "cargo test -- --ignored"
 
 [tasks.review]
 run = "cargo run -q --features cli --bin cargo-html-snap -- review"
+
+[tasks.example]
+run = "cd examples/website && cargo test"

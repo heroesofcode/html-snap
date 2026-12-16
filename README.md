@@ -32,6 +32,8 @@ The path is relative to the crate root (where `Cargo.toml` is). The page is open
 
 For mobile, the page needs `<meta name="viewport" content="width=device-width, initial-scale=1">`, as on a real phone.
 
+A complete example, a landing page tested on desktop and mobile, is in [`examples/website`](examples/website).
+
 ## Requirements
 
 Chrome or Chromium. If it is not found, set `CHROME` to the binary, for example:
