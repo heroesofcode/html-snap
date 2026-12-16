@@ -1,0 +1,6 @@
+/target
+
+# html-snap pending snapshots
+*.snap.new
+*.png.new
+*.diff.png

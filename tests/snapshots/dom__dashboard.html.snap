@@ -1,0 +1,17 @@
+---
+source: tests/dom.rs
+---
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>Dashboard</title>
+    <script>console.log("hi")</script>
+  </head>
+  <body>
+    <header class="css-[hash] header">Welcome back</header>
+    <p>
+      Last login:
+      <time>[redacted]</time>
+    </p>
+  </body>
+</html>
