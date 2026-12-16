@@ -137,8 +137,10 @@ fn metrics_override(
 		device_scale_factor: scale,
 		mobile,
 		scale: None,
-		screen_width: None,
-		screen_height: None,
+		// `window.screen` and `device-width/height` media queries follow the
+		// device, not the size of the Chrome window.
+		screen_width: Some(width),
+		screen_height: Some(height),
 		position_x: None,
 		position_y: None,
 		dont_set_visible_size: None,
