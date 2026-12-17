@@ -4,9 +4,15 @@
 
 Add html-snap to your dev-dependencies:
 
+```sh
+cargo add --dev html-snap
+```
+
+Or in `Cargo.toml`:
+
 ```toml
 [dev-dependencies]
-html-snap = { git = "https://github.com/heroesofcode/html-snap" }
+html-snap = "0.1"
 ```
 
 Write a test for each device:
