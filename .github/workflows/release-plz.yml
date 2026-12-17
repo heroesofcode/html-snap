@@ -38,7 +38,7 @@ jobs:
       contents: write # create the tag and GitHub release
       pull-requests: read # link the release to its merged PRs
     outputs:
-      releases_created: ${{ steps.release-plz.outputs.releases_created }}
+      tagged: ${{ steps.tag.outputs.tagged }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +46,6 @@ jobs:
           persist-credentials: false
 
       - name: Run release-plz
-        id: release-plz
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release
@@ -54,10 +53,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
+      - name: Check release tag
+        id: tag
+        run: |
+          git fetch --tags --quiet origin
+          if git tag --points-at HEAD | grep -q '^v'; then
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
   site:
     name: Site
     needs: release
-    if: needs.release.outputs.releases_created == 'true'
+    if: needs.release.outputs.tagged == 'true'
     permissions:
       contents: read # check out the docs
       pages: write # publish to GitHub Pages
