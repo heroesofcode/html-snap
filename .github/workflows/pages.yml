@@ -11,13 +11,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build
+  deploy:
+    name: Deploy
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-    outputs:
-      deploy: ${{ steps.latest.outputs.deploy }}
+      contents: read # check out the docs
+      pages: write # publish to GitHub Pages
+      id-token: write # verify the deployment origin
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,18 +55,7 @@ jobs:
         with:
           path: docs/.vitepress/dist
 
-  deploy:
-    name: Deploy
-    needs: build
-    if: needs.build.outputs.deploy == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write # publish to GitHub Pages
-      id-token: write # verify the deployment origin
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.latest.outputs.deploy == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
