@@ -9,6 +9,9 @@ jobs:
   # (Cargo.toml + Cargo.lock) and the CHANGELOG.md entry.
   release-pr:
     name: Release PR
+    # Runs after `release`, so a tag pushed by a merged release PR is
+    # already there and no duplicate release PR is opened.
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -37,6 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
         with:

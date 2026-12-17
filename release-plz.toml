@@ -8,6 +8,8 @@
 [workspace]
 # Not published to crates.io yet: versions come from git tags.
 git_only = true
+# Never run `cargo publish`.
+publish = false
 # Only tag/release when the merged commit comes from a release PR.
 release_always = false
 git_tag_enable = true
