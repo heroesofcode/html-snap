@@ -36,7 +36,8 @@ jobs:
           # workflow; GITHUB_TOKEN works but PRs it opens skip other workflows.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
 
-  # After the release PR is merged: creates the vX.Y.Z tag and GitHub release.
+  # After the release PR is merged: publishes to crates.io and creates the
+  # vX.Y.Z tag and GitHub release.
   release:
     name: Release
     runs-on: ubuntu-latest
@@ -55,3 +56,4 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

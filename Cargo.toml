@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "Visual snapshot tests for HTML pages, on desktop and mobile"
 license = "MIT"
+repository = "https://github.com/heroesofcode/html-snap"
+readme = "README.md"
+keywords = ["snapshot", "testing", "html", "screenshot", "visual"]
+categories = ["development-tools::testing"]
+include = ["src/**/*", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [[bin]]
 name = "cargo-html-snap"

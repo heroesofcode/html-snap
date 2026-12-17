@@ -2,14 +2,10 @@
 #
 # On every push to main, release-plz opens (or updates) a release PR that
 # bumps the version in Cargo.toml/Cargo.lock and updates CHANGELOG.md from
-# the conventional commits. Merging that PR creates the git tag (vX.Y.Z)
-# and the GitHub release.
+# the conventional commits. Merging that PR publishes the crate to crates.io
+# and creates the git tag (vX.Y.Z) and the GitHub release.
 
 [workspace]
-# Not published to crates.io yet: versions come from git tags.
-git_only = true
-# Never run `cargo publish`.
-publish = false
 # Only tag/release when the merged commit comes from a release PR.
 release_always = false
 git_tag_enable = true
