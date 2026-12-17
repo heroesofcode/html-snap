@@ -1,3 +1,10 @@
+[settings]
+lockfile = true
+
+[tools]
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
+zizmor = "latest"
+
 [tasks.lint]
 run = "cargo clippy --all-targets --all-features"
 
@@ -33,3 +40,6 @@ run = "cargo run -q --features cli --bin cargo-html-snap -- review"
 
 [tasks.example]
 run = "cd examples/website && cargo test"
+
+[tasks.zizmor]
+run = "zizmor .github/workflows"

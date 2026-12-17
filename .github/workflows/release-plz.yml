@@ -4,25 +4,22 @@ on:
   push:
     branches: [main]
 
+permissions: {}
+
 jobs:
-  # Opens or updates the release PR with the version bump
-  # (Cargo.toml + Cargo.lock) and the CHANGELOG.md entry.
   release-pr:
     name: Release PR
-    # Runs after `release`, so a tag pushed by a merged release PR is
-    # already there and no duplicate release PR is opened. It still runs when
-    # `release` fails, so the release PR keeps being updated.
     needs: release
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write # push the release branch
+      pull-requests: write # open and update the release PR
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -32,20 +29,16 @@ jobs:
         with:
           command: release-pr
         env:
-          # A personal access token lets the release PR trigger the CI
-          # workflow; GITHUB_TOKEN works but PRs it opens skip other workflows.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
 
-  # After the release PR is merged: publishes to crates.io and creates the
-  # vX.Y.Z tag and GitHub release.
   release:
     name: Release
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: read
+      contents: write # create the tag and GitHub release
+      pull-requests: read # link the release to its merged PRs
     steps:
-      - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
