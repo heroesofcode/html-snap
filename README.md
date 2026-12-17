@@ -1,5 +1,9 @@
 # html-snap
 
+[![crates.io](https://img.shields.io/crates/v/html-snap.svg)](https://crates.io/crates/html-snap)
+[![docs.rs](https://img.shields.io/docsrs/html-snap)](https://docs.rs/html-snap)
+[![site](https://img.shields.io/badge/site-html--snap-orange)](https://heroesofcode.github.io/html-snap/)
+
 Snapshot tests for HTML pages, written in Rust 🦀. If the page changes, the test fails. It can also take desktop and mobile screenshots.
 
 - [How it works](#how-it-works)
@@ -38,7 +42,7 @@ The first run saves the snapshot and fails, so you can check it. Commit the snap
 ## Install
 
 ```sh
-cargo install --git https://github.com/heroesofcode/html-snap --features cli
+cargo install html-snap --features cli
 ```
 
 This installs the `cargo html-snap` command.
@@ -89,9 +93,15 @@ This only saves the images, to put in a README or send to someone. Nothing is co
 
 Add html-snap to your dev-dependencies:
 
+```sh
+cargo add --dev html-snap
+```
+
+Or in `Cargo.toml`:
+
 ```toml
 [dev-dependencies]
-html-snap = { git = "https://github.com/heroesofcode/html-snap" }
+html-snap = "0.1"
 ```
 
 Write a test for each device:
@@ -150,7 +160,7 @@ To accept everything in one go, run `cargo html-snap test --accept`, or run the 
 
 ```yaml
 - name: Install html-snap
-  run: cargo install --git https://github.com/heroesofcode/html-snap --features cli
+  run: cargo install html-snap --features cli
 
 - name: Check HTML snapshots
   run: cargo html-snap test

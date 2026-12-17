@@ -26,7 +26,7 @@ The first run saves the snapshot and fails, so you can check it. Commit the snap
 ## Install
 
 ```sh
-cargo install --git https://github.com/heroesofcode/html-snap --features cli
+cargo install html-snap --features cli
 ```
 
 This installs the `cargo html-snap` command. Then check every page in the project:

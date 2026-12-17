@@ -4,7 +4,7 @@
 
 ```yaml
 - name: Install html-snap
-  run: cargo install --git https://github.com/heroesofcode/html-snap --features cli
+  run: cargo install html-snap --features cli
 
 - name: Check HTML snapshots
   run: cargo html-snap test
