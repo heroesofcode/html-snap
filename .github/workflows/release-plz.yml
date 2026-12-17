@@ -10,8 +10,10 @@ jobs:
   release-pr:
     name: Release PR
     # Runs after `release`, so a tag pushed by a merged release PR is
-    # already there and no duplicate release PR is opened.
+    # already there and no duplicate release PR is opened. It still runs when
+    # `release` fails, so the release PR keeps being updated.
     needs: release
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
