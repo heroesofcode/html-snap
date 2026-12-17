@@ -57,7 +57,8 @@ jobs:
         id: tag
         run: |
           git fetch --tags --quiet origin
-          if git tag --points-at HEAD | grep -q '^v'; then
+          latest=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ -n "$latest" ] && git tag --points-at HEAD | grep -qxF "$latest"; then
             echo "tagged=true" >> "$GITHUB_OUTPUT"
           else
             echo "tagged=false" >> "$GITHUB_OUTPUT"
