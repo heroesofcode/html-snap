@@ -4,6 +4,7 @@ lockfile = true
 [tools]
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 zizmor = "latest"
+node = "26"
 
 [tasks.lint]
 run = "cargo clippy --all-targets --all-features"
@@ -43,3 +44,11 @@ run = "cd examples/website && cargo test"
 
 [tasks.zizmor]
 run = "zizmor .github/workflows"
+
+[tasks.docs]
+dir = "docs"
+run = "npm ci && npm run dev"
+
+[tasks.docs-build]
+dir = "docs"
+run = "npm ci && npm run build"
