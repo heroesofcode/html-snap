@@ -12,7 +12,7 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = { version = "1.0.105", optional = true }
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4.6.10", features = ["derive"], optional = true }
 ego-tree = "0.11.1"
 headless_chrome = "1.0.22"
