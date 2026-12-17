@@ -16,28 +16,46 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      deploy: ${{ steps.latest.outputs.deploy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check latest release
+        id: latest
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          latest=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ "$EVENT" = workflow_dispatch ] || { [ -n "$latest" ] && git tag --points-at HEAD | grep -qxF "$latest"; }; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Mise install
+        if: steps.latest.outputs.deploy == 'true'
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: false
           experimental: true
 
       - name: Build site
+        if: steps.latest.outputs.deploy == 'true'
         run: mise run docs-build
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.latest.outputs.deploy == 'true'
         with:
           path: docs/.vitepress/dist
 
   deploy:
     name: Deploy
     needs: build
+    if: needs.build.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write # publish to GitHub Pages
