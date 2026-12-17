@@ -1,20 +1,29 @@
 name: CI
 on: [pull_request]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Mise install
-        uses: jdx/mise-action@10eed64f1fcad9eea08c7c683b0a6fa8889d51e7
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
           experimental: true
 
-      - uses: Swatinem/rust-cache@11da8522bc3856a8fbc565f1d1530989c793d67d
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run build
         run: mise build
@@ -22,3 +31,5 @@ jobs:
       - name: Run tests
         run: mise test
 
+      - name: Audit workflows
+        run: mise run zizmor
