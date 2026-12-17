@@ -22,10 +22,6 @@ run = "cargo doc --no-deps"
 [tasks.fmt]
 run = "cargo fmt --all -- --check"
 
-[tasks.changelog]
-run = "git cliff -o CHANGELOG.md"
-
-
 [tasks.test-browser]
 run = "cargo test -- --ignored"
 
