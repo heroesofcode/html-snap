@@ -210,10 +210,15 @@ pub fn check_page(
 	};
 
 	if check.text.is_ok() && mode != UpdateMode::Always {
-		if text_was_pending {
-			remove_pending_screenshots(&dir);
-		} else {
-			remove_orphan_diffs(&dir);
+		// With `No` (on CI) nothing is removed: a `.diff.png` with no
+		// `.png.new` may be from an `assert_page_snapshot` that failed in this
+		// run. CI starts from a clean checkout, so nothing stale is left there.
+		if mode == UpdateMode::New {
+			if text_was_pending {
+				remove_pending_screenshots(&dir);
+			} else {
+				remove_orphan_diffs(&dir);
+			}
 		}
 
 		return check;
@@ -266,8 +271,8 @@ fn remove_pending_screenshots(dir: &Path) {
 }
 
 /// Removes `.diff.png` files with no `.png.new` next to them: those are written
-/// with `CI` set, where no pending screenshot is, and are stale once the page
-/// matches again.
+/// with `CI` set, where no pending screenshot is. Outside CI every failing
+/// screenshot writes its `.png.new` too, so one alone is stale.
 fn remove_orphan_diffs(dir: &Path) {
 	for device in [Device::Desktop, Device::Mobile] {
 		let base = dir.join(device.name());
@@ -487,14 +492,33 @@ mod tests {
 	}
 
 	#[test]
-	fn diff_images_left_by_ci_are_removed() {
+	fn diff_images_left_by_ci_are_removed_outside_ci() {
 		let (root, dir) = project("<p>a</p>");
 		let root = root.path();
 		check(root, UpdateMode::Always);
 		touch(&dir, &["mobile.diff.png"]);
 
+		// On CI it may be from an `assert_page_snapshot` failing in the same run.
 		assert!(check(root, UpdateMode::No).passed());
+		assert!(exists(&dir, "mobile.diff.png"));
+
+		assert!(check(root, UpdateMode::New).passed());
 		assert!(!exists(&dir, "mobile.diff.png"));
+	}
+
+	#[test]
+	fn nothing_is_removed_on_ci() {
+		let (root, dir) = project("<p>a</p>");
+		let root = root.path();
+		check(root, UpdateMode::Always);
+		std::fs::write(root.join("index.html"), "<p>b</p>").unwrap();
+		check(root, UpdateMode::New);
+		touch(&dir, &["desktop.png.new", "desktop.diff.png"]);
+
+		std::fs::write(root.join("index.html"), "<p>a</p>").unwrap();
+		assert!(check(root, UpdateMode::No).passed());
+		assert!(exists(&dir, "desktop.png.new"));
+		assert!(exists(&dir, "desktop.diff.png"));
 	}
 
 	#[test]
