@@ -1,0 +1,15 @@
+{
+  "name": "html-snap",
+  "version": "0.0.0",
+  "description": "Snapshot tests for web pages, as rendered by the browser, on desktop and mobile",
+  "keywords": ["snapshot", "testing", "html", "screenshot", "visual"],
+  "license": "MIT",
+  "homepage": "https://heroesofcode.github.io/html-snap/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/heroesofcode/html-snap.git"
+  },
+  "bin": { "html-snap": "bin/html-snap.js" },
+  "files": ["bin"],
+  "engines": { "node": ">=18" }
+}

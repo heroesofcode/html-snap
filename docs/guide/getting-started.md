@@ -10,7 +10,14 @@ With Rust:
 cargo install html-snap --features cli
 ```
 
-Without Rust, download it from the [latest release](https://github.com/heroesofcode/html-snap/releases/latest):
+With Node.js:
+
+```sh
+npm install -D html-snap
+npx html-snap test
+```
+
+Or download it from the [latest release](https://github.com/heroesofcode/html-snap/releases/latest):
 
 | System | File |
 |---|---|
@@ -27,7 +34,7 @@ curl -fsSL https://github.com/heroesofcode/html-snap/releases/latest/download/ht
 sudo mv html-snap /usr/local/bin
 ```
 
-Then run `html-snap` wherever this guide says `cargo html-snap`: `html-snap test`, `html-snap review`.
+Without Rust, run `html-snap` wherever this guide says `cargo html-snap`: `html-snap test`, `html-snap review`. With npm, `npx html-snap test`.
 
 ## Check your pages
 
