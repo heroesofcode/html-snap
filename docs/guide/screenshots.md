@@ -12,7 +12,7 @@ Or in `Cargo.toml`:
 
 ```toml
 [dev-dependencies]
-html-snap = "0.1"
+html-snap = "0.2"
 ```
 
 Write a test for each device:
