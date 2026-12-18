@@ -25,6 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Run release-plz
+        id: release-pr
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release-pr
@@ -37,8 +38,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          # The PR release-plz just opened or updated. Listing PRs by label is
+          # not enough: GitHub's search can miss one created a second ago.
+          RELEASE_PR: ${{ steps.release-pr.outputs.pr }}
         run: |
-          branch=$(gh pr list --repo "$REPO" --label release --state open --json headRefName --jq '.[0].headRefName // empty')
+          branch=$(jq -r '.head_branch // empty' <<< "${RELEASE_PR:-null}")
+          if [ -z "$branch" ]; then
+            branch=$(gh pr list --repo "$REPO" --label release --state open --json headRefName --jq '.[0].headRefName // empty')
+          fi
           if [ -z "$branch" ]; then
             echo "No open release PR."
             exit 0
