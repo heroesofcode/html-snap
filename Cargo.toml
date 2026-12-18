@@ -11,9 +11,20 @@ categories = ["development-tools::testing"]
 include = ["src/**/*", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [[bin]]
-name = "cargo-html-snap"
-path = "src/cli/main.rs"
+name = "html-snap"
 required-features = ["cli"]
+doc = false
+
+# The same command, as `cargo html-snap`.
+[[bin]]
+name = "cargo-html-snap"
+required-features = ["cli"]
+doc = false
+test = false
+
+[profile.release]
+strip = true
+lto = "thin"
 
 [dependencies]
 anyhow = { version = "1.0.105", optional = true }

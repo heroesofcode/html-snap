@@ -124,7 +124,7 @@ pub(crate) fn check_text(dir: &Path, new: &str, mode: UpdateMode) -> Result<(), 
 	if mode == UpdateMode::New {
 		write(&pending, new).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
-		msg.push_str("\nRun `cargo html-snap review` to accept or reject it.");
+		msg.push_str(&crate::review::hint());
 	}
 
 	Err(msg)

@@ -1,4 +1,4 @@
-//! `cargo html-snap`: check pages against text snapshots (with screenshots to
+//! `html-snap` and `cargo html-snap`: check pages against text snapshots (with screenshots to
 //! see what changed), and review pending snapshots.
 
 mod config;
@@ -12,6 +12,8 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use anyhow::Result;
+use clap::CommandFactory;
+use clap::FromArgMatches;
 use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
@@ -24,19 +26,15 @@ use html_snap::check_page;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 
-use crate::config::Config;
-use crate::crawl::Crawl;
-use crate::crawl::Pages;
+use self::config::Config;
+use self::crawl::Crawl;
+use self::crawl::Pages;
 
 /// Most pages checked when following links, if not set.
 const MAX_PAGES: usize = 100;
 
 #[derive(Parser)]
-#[command(
-	name = "cargo-html-snap",
-	version,
-	about = "Visual snapshots of HTML pages"
-)]
+#[command(name = "html-snap", version, about = "Visual snapshots of HTML pages")]
 struct Cli {
 	/// Project root: HTML paths and snapshots are relative to it.
 	#[arg(long, global = true, default_value = ".")]
@@ -111,12 +109,10 @@ impl From<DeviceArg> for Device {
 
 const SKIP_DIRS: &[&str] = &["target", ".git", "node_modules"];
 
-fn main() -> Result<ExitCode> {
-	// When run as `cargo html-snap`, cargo passes "html-snap" as the first argument.
-	let args = std::env::args()
-		.enumerate()
-		.filter_map(|(i, a)| (i != 1 || a != "html-snap").then_some(a));
-	let cli = Cli::parse_from(args);
+/// Runs the command. `name` is how the user calls it, for the help.
+pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
+	let matches = Cli::command().bin_name(name).get_matches_from(args);
+	let cli = Cli::from_arg_matches(&matches)?;
 
 	let ok = match &cli.command {
 		Command::Test {

@@ -19,6 +19,8 @@ cargo html-snap test       # check every .html file
 cargo html-snap review     # accept or reject what changed
 ```
 
+No Rust? [Download the executable](https://heroesofcode.github.io/html-snap/guide/getting-started#install) and run `html-snap test`.
+
 The first run fails because every page is new. Accept the snapshots and commit them with your code. From then on, the check fails only when a page changes.
 
 Each page gets a text snapshot of its HTML, CSS and JavaScript, and desktop and mobile screenshots. No browser installed? You still get the text snapshot, and the check works the same.
