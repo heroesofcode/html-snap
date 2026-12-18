@@ -198,6 +198,8 @@ fn test(
 			// review, or from `assert_page_snapshot`) are kept.
 			if text_was_pending {
 				remove_pending_screenshots(&dir);
+			} else {
+				remove_orphan_diffs(&dir);
 			}
 
 			passed += 1;
@@ -282,6 +284,19 @@ fn remove_pending_screenshots(dir: &Path) {
 		let name = device.name();
 		let _ = std::fs::remove_file(dir.join(format!("{name}.png.new")));
 		let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
+	}
+}
+
+/// Removes `.diff.png` files with no `.png.new` next to them: those are
+/// written with `CI` set, where no pending screenshot is, and are stale once
+/// the page matches again.
+fn remove_orphan_diffs(dir: &Path) {
+	for device in [Device::Desktop, Device::Mobile] {
+		let name = device.name();
+
+		if !dir.join(format!("{name}.png.new")).exists() {
+			let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
+		}
 	}
 }
 
