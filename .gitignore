@@ -1,5 +1,8 @@
 /target
 
+# npm packages made by npm/build.mjs
+/npm/dist
+
 # html-snap pending snapshots
 *.snap.new
 *.png.new

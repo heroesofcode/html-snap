@@ -56,8 +56,9 @@ Use a database with fixed data, so that the pages are always the same.
 Check the built app, as your users get it. With Vite:
 
 ```sh
+npm install -D html-snap
 npm run build && npm run preview
-cargo html-snap test --url http://localhost:4173/
+npx html-snap test --url http://localhost:4173/
 ```
 
 html-snap waits until the page has no request in progress and stops changing for half a second, so data loaded from an API is in the snapshot. Routes with a hash, like `/#/login`, are pages of their own.
