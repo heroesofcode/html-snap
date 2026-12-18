@@ -9,7 +9,7 @@ html-snap takes snapshots of HTML pages. If a page changes, the check fails and 
 | Run with | `cargo html-snap test`, or `cargo test` with `assert_html_snapshot` | taken with the text snapshot when a page is new or changed, to see what changed; or `cargo test` with `assert_page_snapshot`, as the test itself |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
-| Needs a browser | no | yes (Chrome or Chromium) |
+| Needs a browser | no | yes (Chromium-based) |
 | Needs Rust test code | no with `cargo html-snap test`, so it works for any project | no, except with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
@@ -37,9 +37,9 @@ cargo html-snap test
 
 ## Requirements
 
-Chrome or Chromium is needed for screenshots (`assert_page_snapshot` and `cargo html-snap png`). `cargo html-snap test` uses it for the screenshots of what changed, and without it checks only the text snapshots.
+A Chromium-based browser (Chrome, Edge, Brave, Arc, Vivaldi, Opera or Chromium) is needed for screenshots (`assert_page_snapshot` and `cargo html-snap png`). `cargo html-snap test` uses it for the screenshots of what changed, and without it checks only the text snapshots.
 
-If Chrome is not found, set `CHROME` to its binary:
+Your default browser is used if it is Chromium-based, then any other one found: see [Browsers](/guide/screenshots#browsers). To choose one, set `CHROME` to its binary:
 
 ```sh
 CHROME="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" cargo test

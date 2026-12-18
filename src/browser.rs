@@ -1,8 +1,11 @@
 //! Rendering pages in headless Chrome, with device emulation and full-page
-//! screenshots. Needs Chrome or Chromium installed (or `CHROME` pointing at the
-//! binary).
+//! screenshots. Needs a Chromium-based browser installed (or `CHROME` pointing
+//! at the binary): see [`crate::finder`].
 
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine;
@@ -16,6 +19,9 @@ use headless_chrome::protocol::cdp::Page::Viewport;
 
 use crate::Error;
 use crate::Result;
+use crate::finder::Search;
+
+const CHROME_HINT: &str = "Set CHROME to the binary of a Chromium-based browser to use it.";
 
 /// See [`Page::expand_scrollers`].
 const EXPAND_SCROLLERS_JS: &str = r#"(() => {
@@ -187,14 +193,57 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
+	/// Starts the first browser found that works.
 	pub(crate) fn launch() -> Result<Self> {
+		// The browser is launched many times in a run: look it up once, and do
+		// not try again the ones that did not start.
+		static WORKING: OnceLock<PathBuf> = OnceLock::new();
+
+		if let Some(path) = WORKING.get() {
+			return Self::launch_path(path)
+				.map_err(|e| Error::Browser(format!("could not start {}: {e}", path.display())));
+		}
+
+		let search = Search::new();
+		let found = search.found(Path::is_file);
+
+		if found.is_empty() {
+			return Err(Error::Browser(format!(
+				"no Chromium-based browser found. Searched:\n{}\n{CHROME_HINT}",
+				search.describe()
+			)));
+		}
+
+		let mut failures = String::new();
+
+		for path in found {
+			match Self::launch_path(&path) {
+				Ok(browser) => {
+					let _ = WORKING.set(path);
+
+					return Ok(browser);
+				}
+				Err(e) => failures.push_str(&format!("- {}: {e}\n", path.display())),
+			}
+		}
+
+		Err(Error::Browser(format!(
+			"could not start a browser:\n{failures}{CHROME_HINT}"
+		)))
+	}
+
+	fn launch_path(path: &Path) -> Result<Self, String> {
 		let options = LaunchOptions::default_builder()
+			.path(Some(path.to_path_buf()))
+			// The browser picks a free port. With no port here, one that does not
+			// start would be launched 11 times, waiting up to 30s each.
+			.port(Some(0))
 			.window_size(Some((1280, 800)))
 			// Default is 30s: a browser kept between tests would be closed in between.
 			.idle_browser_timeout(Duration::from_secs(600))
 			.build()
-			.map_err(err)?;
-		let inner = headless_chrome::Browser::new(options).map_err(err)?;
+			.map_err(|e| e.to_string())?;
+		let inner = headless_chrome::Browser::new(options).map_err(|e| e.to_string())?;
 
 		Ok(Self { inner })
 	}

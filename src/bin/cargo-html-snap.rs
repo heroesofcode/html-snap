@@ -41,8 +41,8 @@ enum Command {
 	///
 	/// When a page is new or changed, its screenshots (`desktop.png`,
 	/// `mobile.png`) are taken too, and a changed one gets a `.diff.png`, to see
-	/// what changed. They never fail the check. They need Chrome or Chromium;
-	/// without it, only the text snapshots are checked.
+	/// what changed. They never fail the check. They need a Chromium-based
+	/// browser; without one, only the text snapshots are checked.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: every `.html` file under the root.
@@ -61,7 +61,7 @@ enum Command {
 		device: Vec<DeviceArg>,
 	},
 	/// Save a full-page screenshot of HTML pages, to put in a README or send to
-	/// someone. Nothing is compared. Needs Chrome or Chromium.
+	/// someone. Nothing is compared. Needs a Chromium-based browser.
 	Png {
 		/// HTML files to screenshot.
 		#[arg(required = true)]
@@ -171,7 +171,7 @@ fn test(
 	}
 
 	let (mut passed, mut failed) = (0, 0);
-	// Emptied when the browser cannot be started (Chrome not found): the check
+	// Emptied when the browser cannot be started (none was found): the check
 	// goes on with the text snapshots.
 	let mut devices = devices;
 
@@ -185,7 +185,7 @@ fn test(
 		}
 
 		if let Some(e) = check.browser_error {
-			eprintln!("warning: screenshots skipped: {}\n", chrome_hint(e));
+			eprintln!("warning: screenshots skipped: {e}\n");
 			devices = &[];
 		}
 
@@ -226,7 +226,7 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 		let stem = page.file_stem().unwrap_or_default().to_string_lossy();
 
 		for &device in &devices {
-			let bytes = screenshot(root.join(page), device).map_err(chrome_hint)?;
+			let bytes = screenshot(root.join(page), device)?;
 
 			let file = out.join(format!("{stem}-{}.png", device.name()));
 			std::fs::write(&file, bytes)?;
@@ -244,13 +244,6 @@ fn devices(devices: &[DeviceArg]) -> Vec<Device> {
 	} else {
 		devices.iter().map(|&d| d.into()).collect()
 	}
-}
-
-/// A screenshot error, with a hint for when Chrome is not found.
-fn chrome_hint(e: html_snap::Error) -> anyhow::Error {
-	anyhow::anyhow!(
-		"{e}\nScreenshots need Chrome or Chromium; set CHROME to its binary if it is not found"
-	)
 }
 
 /// HTML files to check, relative to `root`: the given files, the `.html`

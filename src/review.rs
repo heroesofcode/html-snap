@@ -52,8 +52,8 @@ impl Pending {
 	/// What changed: the diff for a text snapshot, where to look for a screenshot.
 	pub fn describe(&self) -> String {
 		if self.snapshot.extension().is_some_and(|e| e == "snap") {
-			let old = fs::read_to_string(&self.snapshot).unwrap_or_default();
-			let new = fs::read_to_string(&self.pending).unwrap_or_default();
+			let old = crate::html::read_snap(&self.snapshot).unwrap_or_default();
+			let new = crate::html::read_snap(&self.pending).unwrap_or_default();
 
 			return crate::html::diff_text(&old, &new);
 		}

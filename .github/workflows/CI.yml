@@ -36,3 +36,34 @@ jobs:
 
       - name: Audit workflows
         run: mise run zizmor
+
+  # GitHub's runners come with Chrome.
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mise install
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: rust
+          cache: true
+          experimental: true
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run tests
+        run: mise run test
+
+      - name: Find a browser and take a screenshot
+        run: mise run test-screenshot
+
+      - name: Check text snapshots
+        run: mise run cli test tests/fixtures

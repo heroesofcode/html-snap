@@ -35,6 +35,14 @@ fn home() {
 
 `cargo test` then does what `cargo html-snap test` does for one page, screenshots of what changed included. The path is relative to the crate root, and the snapshots go to `snapshots/` next to the test file. Add html-snap with `cargo add --dev html-snap`.
 
+## On Windows
+
+Line endings do not matter: a `page.snap` checked out with CRLF by Git for Windows still matches. To keep LF in the files anyway, add this to `.gitattributes`:
+
+```
+*.snap text eol=lf
+```
+
 ## Options
 
 | Option | |
@@ -63,5 +71,5 @@ Diff image: tests/snapshots/site/index.html/desktop.diff.png
 
 - Only `page.snap` decides whether the check passes. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
 - A page that did not change does not open the browser.
-- Screenshots need Chrome or Chromium. Without it, a warning is shown and only the text snapshots are checked.
+- Screenshots need a Chromium-based browser. Without one, a warning is shown and only the text snapshots are checked.
 - `--accept` saves the screenshots of every page.

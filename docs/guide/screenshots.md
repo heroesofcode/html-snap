@@ -75,4 +75,26 @@ cargo html-snap png site/index.html                 # index-desktop.png and inde
 cargo html-snap png site/index.html -d mobile -o docs/
 ```
 
-This only saves the images, to put in a README or send to someone. Nothing is compared. It needs Chrome or Chromium.
+This only saves the images, to put in a README or send to someone. Nothing is compared. It needs a Chromium-based browser.
+
+## Browsers
+
+Screenshots are taken with a Chromium-based browser: Chrome, Edge, Brave, Arc, Vivaldi, Opera or Chromium. It is looked up in this order, on macOS, Linux and Windows:
+
+1. `CHROME`, the path of a browser's binary. When it exists, no other browser is tried.
+2. Your default browser, if it is Chromium-based.
+3. Chrome, Chromium and Edge in their usual places.
+4. The other browsers, and other places:
+   - macOS: `/Applications` and `~/Applications`;
+   - Linux: `PATH` and Flatpak apps;
+   - Windows: `Program Files`, `%LOCALAPPDATA%` and the registry, so a Chrome installed for your user only is found.
+
+If a browser does not start, the next one is used. If none is found, `cargo html-snap test` and `assert_html_snapshot` show a warning with the places searched and check only the text snapshots; `assert_page_snapshot` and `cargo html-snap png` fail.
+
+```sh
+CHROME="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" cargo test
+```
+
+- Firefox and Safari are not supported: they are skipped when one is your default browser.
+- A Flatpak browser only sees the folders it has permission to read. If it cannot open your pages, give it access with `flatpak override --user --filesystem=<folder> <app>`.
+- Different browsers and versions can render a page a little differently. With `assert_page_snapshot`, set `CHROME` to use the same one everywhere.
