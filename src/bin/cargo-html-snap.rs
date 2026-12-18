@@ -18,6 +18,7 @@ use html_snap::check_page_screenshot;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 use html_snap::screenshot;
+use html_snap::snapshot_dir;
 
 #[derive(Parser)]
 #[command(
@@ -171,9 +172,10 @@ fn test(
 	}
 
 	let (mut passed, mut failed) = (0, 0);
-	// Turned off at the first screenshot that cannot be taken (Chrome not
-	// found): the check goes on with the text snapshots.
-	let mut browser = true;
+	// Whether Chrome works: unknown until the first screenshot. If that one
+	// cannot be taken, Chrome is taken as not found and the check goes on with
+	// the text snapshots.
+	let mut browser = None;
 
 	for page in &pages {
 		let text = check_html_snapshot(root, page, &snapshots, mode);
@@ -189,23 +191,48 @@ fn test(
 			}
 		}
 
-		if !browser || (text.is_ok() && mode != UpdateMode::Always) {
-			continue;
-		}
+		let dir = snapshot_dir(root, page, &snapshots);
+		let devices = devices.iter().copied().filter(|&device| {
+			// An unchanged page is only rendered again to settle screenshots
+			// left pending by an earlier run, so a stale one is not accepted.
+			text.is_err() || mode == UpdateMode::Always || has_pending(&dir, device)
+		});
 
-		for &device in devices {
+		for device in devices {
+			if browser == Some(false) {
+				break;
+			}
+
 			let png = match screenshot(root.join(page), device) {
 				Ok(png) => png,
-				Err(e) => {
+				Err(e) if browser.is_none() => {
 					eprintln!("warning: screenshots skipped: {}\n", chrome_hint(e));
-					browser = false;
+					browser = Some(false);
 
 					break;
 				}
+				Err(e) => {
+					eprintln!(
+						"warning: no {} screenshot of {}: {e}\n",
+						device.name(),
+						page.display()
+					);
+
+					continue;
+				}
 			};
 
+			browser = Some(true);
+
 			if let Err(msg) = check_page_screenshot(root, page, &snapshots, device, &png, mode) {
-				println!("{msg}\n");
+				// With `Always` a changed screenshot is saved, so an error is a
+				// real one: the stored image could not be read or written.
+				if mode == UpdateMode::Always {
+					failed += 1;
+					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name());
+				} else {
+					println!("{msg}\n");
+				}
 			}
 		}
 	}
@@ -234,6 +261,14 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 	}
 
 	Ok(())
+}
+
+/// Whether a screenshot of `device` is pending in `dir`: a `.png.new` or a
+/// `.diff.png` from an earlier run.
+fn has_pending(dir: &Path, device: Device) -> bool {
+	let name = device.name();
+
+	dir.join(format!("{name}.png.new")).exists() || dir.join(format!("{name}.diff.png")).exists()
 }
 
 /// The chosen devices, or desktop and mobile if none was.

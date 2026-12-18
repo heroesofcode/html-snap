@@ -63,6 +63,17 @@ pub fn html_snapshot(root: &Path, html_path: &Path) -> Result<String> {
 /// Compares the text snapshot of `html_path` with
 /// `<snapshots>/<html_path>/page.snap`. On a new or changed page returns the
 /// failure message, with a diff; `mode` decides what is written.
+/// Folder holding a page's snapshots: `page.snap`, and `desktop.png` and
+/// `mobile.png` from `cargo html-snap test`. `site/index.html` is
+/// `<snapshots>/site/index.html/`. `html_path` is relative to `root`.
+pub fn snapshot_dir(root: &Path, html_path: &Path, snapshots: &Path) -> PathBuf {
+	let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+	let file = root.join(html_path);
+	let file = file.canonicalize().unwrap_or(file);
+
+	snapshots.join(snapshot_subdir(&root, &file))
+}
+
 pub fn check_html_snapshot(
 	root: &Path,
 	html_path: &Path,
@@ -73,9 +84,7 @@ pub fn check_html_snapshot(
 	let file = root.join(html_path);
 	let file = file.canonicalize().unwrap_or(file);
 	let rel = file.strip_prefix(&root).unwrap_or(html_path).to_path_buf();
-	let path = snapshots
-		.join(snapshot_subdir(&root, &file))
-		.join(SNAP_FILE);
+	let path = snapshot_dir(&root, html_path, snapshots).join(SNAP_FILE);
 	let pending = pending_path(&path);
 
 	let new = html_snapshot(&root, &rel).map_err(|e| format!("html-snap: {e}"))?;

@@ -100,12 +100,7 @@ pub fn check_page_screenshot(
 	png: &[u8],
 	mode: UpdateMode,
 ) -> Result<(), String> {
-	let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-	let file = root.join(html_path);
-	let file = file.canonicalize().unwrap_or(file);
-	let base = snapshots
-		.join(snapshot_subdir(&root, &file))
-		.join(device.name());
+	let base = crate::html::snapshot_dir(root, html_path, snapshots).join(device.name());
 
 	crate::visual::check(&base, png, &VisualSettings::default(), mode)
 }
