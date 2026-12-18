@@ -232,12 +232,7 @@ fn page_link(page: &Url, link: &str) -> Option<Url> {
 		return None;
 	}
 
-	// `#plans` is a place in the page; `#/plans` is a page of a single-page app.
-	let is_route = url
-		.fragment()
-		.is_some_and(|f| f.len() > 1 && (f.starts_with('/') || f.starts_with("!/")));
-
-	if !is_route {
+	if hash_route(&url).is_none() {
 		url.set_fragment(None);
 	}
 
@@ -270,9 +265,11 @@ fn matches(skip: &str, url: &Url) -> bool {
 }
 
 /// The path and the query inside the hash of `url`: `/#/blog?page=2` has
-/// `/blog` and `page=2`.
+/// `/blog` and `page=2`. `None` for `#plans`, which is a place in the page.
 fn hash_route(url: &Url) -> Option<(&str, &str)> {
-	let fragment = url.fragment()?;
+	let fragment = url
+		.fragment()
+		.filter(|f| f.len() > 1 && (f.starts_with('/') || f.starts_with("!/")))?;
 
 	Some(fragment.split_once('?').unwrap_or((fragment, "")))
 }
@@ -558,10 +555,11 @@ mod tests {
 		assert_eq!(route("/#/p/1"), route("/#/p/2"));
 		assert_eq!(route("/#/b?page=1"), route("/#/b?page=2"));
 		assert!(route("/#/b?page=1").is_some());
+		assert_eq!(route("/p/1#reviews"), route("/p/2"));
 		assert_ne!(route("/p/1"), route("/p/1/edit"));
 		assert_ne!(route("/p/1"), route("/q/1"));
 
-		for own in ["/", "/about", "/decade", "/html5", "/#/login"] {
+		for own in ["/", "/about", "/decade", "/html5", "/#/login", "/a#b-1"] {
 			assert_eq!(route(own), None, "{own}");
 		}
 	}
