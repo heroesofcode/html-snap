@@ -6,7 +6,7 @@ html-snap takes snapshots of HTML pages. If a page changes, the check fails and 
 
 | | Text snapshot | Screenshot |
 |---|---|---|
-| Run with | `cargo html-snap test` | `cargo html-snap test --screenshots`, or `cargo test` with `assert_page_snapshot` |
+| Run with | `cargo html-snap test` | `cargo test` with `assert_page_snapshot`; or `cargo html-snap test --screenshots`, to see what changed without failing |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
 | Needs a browser | no | yes (Chrome or Chromium) |

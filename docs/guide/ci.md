@@ -10,18 +10,18 @@
   run: cargo html-snap test
 ```
 
-When `CI` is set, no snapshot is written: the check only fails. A changed screenshot still writes its `.diff.png`, so you can see what broke: upload it as an artifact.
+When `CI` is set, no snapshot is written: the check only fails. With `--screenshots`, a changed screenshot still writes its `.diff.png`, so you can see what changed: upload it as an artifact.
 
 ```yaml
-- name: Check HTML snapshots and screenshots
+- name: Check HTML snapshots
   run: cargo html-snap test --screenshots
 
 - name: Upload diff images
-  if: failure()
+  if: always()
   uses: actions/upload-artifact@v4
   with:
     name: html-snap-diffs
     path: tests/snapshots/**/*.diff.png
 ```
 
-Screenshots depend on the system and its fonts: a `desktop.png` taken on macOS will not match one taken on Linux. Take the stored screenshots on the same kind of machine as CI, for example in the CI job itself or a Linux container. `ubuntu-latest` on GitHub Actions comes with Chrome.
+Screenshots do not fail the check, so a `desktop.png` taken on macOS can be checked on Linux: only `page.snap` decides. The diff images are most useful when the stored screenshots are taken on the same kind of machine as CI. `ubuntu-latest` on GitHub Actions comes with Chrome.

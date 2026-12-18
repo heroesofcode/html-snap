@@ -40,7 +40,9 @@ enum Command {
 	/// and no test code needed. Fails if any page is new or changed.
 	///
 	/// With `--screenshots`, also compares a screenshot of each page with
-	/// `desktop.png` and `mobile.png`. That needs Chrome or Chromium.
+	/// `desktop.png` and `mobile.png`, to see what changed: a changed screenshot
+	/// is reported, with a `.diff.png`, but does not fail. That needs Chrome or
+	/// Chromium.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: every `.html` file under the root.
@@ -54,7 +56,8 @@ enum Command {
 		/// Review the new and changed snapshots afterwards.
 		#[arg(long)]
 		review: bool,
-		/// Also compare screenshots of each page (`desktop.png`, `mobile.png`).
+		/// Also compare screenshots of each page (`desktop.png`, `mobile.png`),
+		/// to see what changed. They do not fail the check: `page.snap` does.
 		/// Needs Chrome or Chromium.
 		#[arg(long)]
 		screenshots: bool,
@@ -132,7 +135,8 @@ fn main() -> Result<ExitCode> {
 
 			let ok = test(&cli.root, paths, snapshots, &devices, mode)?;
 
-			if *review && !ok {
+			// Changed screenshots do not fail, but are pending too.
+			if *review {
 				let pending = find_pending(&cli.root)?;
 
 				if !pending.is_empty() {
@@ -160,8 +164,10 @@ fn main() -> Result<ExitCode> {
 	})
 }
 
-/// Checks every page, and its screenshot on each of `devices`; returns whether
-/// all of them matched.
+/// Checks every page against its text snapshot, and compares its screenshot on
+/// each of `devices`; returns whether every text snapshot matched. Screenshots
+/// are only there to see what changed: a changed one is reported, not failed,
+/// since they depend on the system and its fonts.
 fn test(
 	root: &Path,
 	paths: &[PathBuf],
@@ -176,7 +182,7 @@ fn test(
 		anyhow::bail!("no .html files found");
 	}
 
-	let (mut passed, mut failed) = (0, 0);
+	let (mut passed, mut failed, mut changed) = (0, 0, 0);
 
 	for page in &pages {
 		match check_html_snapshot(root, page, &snapshots, mode) {
@@ -194,19 +200,22 @@ fn test(
 			let png = screenshot(root.join(page), device).map_err(chrome_hint)?;
 
 			match check_page_screenshot(root, page, &snapshots, device, &png, mode) {
-				Ok(()) => {
-					passed += 1;
-					println!("ok    {} ({})", page.display(), device.name());
-				}
+				Ok(()) => println!("ok    {} ({})", page.display(), device.name()),
 				Err(msg) => {
-					failed += 1;
-					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name());
+					changed += 1;
+					println!("diff  {} ({})\n{msg}\n", page.display(), device.name());
 				}
 			}
 		}
 	}
 
-	println!("\n{passed} passed, {failed} failed");
+	print!("\n{passed} passed, {failed} failed");
+
+	if !devices.is_empty() {
+		print!(", {changed} screenshots changed (they do not fail)");
+	}
+
+	println!();
 
 	Ok(failed == 0)
 }
