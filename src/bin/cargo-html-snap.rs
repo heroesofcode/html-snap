@@ -181,24 +181,23 @@ fn test(
 		let text = check_html_snapshot(root, page, &snapshots, mode);
 
 		match &text {
-			Ok(()) => {
-				passed += 1;
-				println!("ok    {}", page.display());
-			}
-			Err(msg) => {
-				failed += 1;
-				println!("FAIL  {}\n{msg}\n", page.display());
-			}
+			Ok(()) => println!("ok    {}", page.display()),
+			Err(msg) => println!("FAIL  {}\n{msg}\n", page.display()),
 		}
 
-		let dir = snapshot_dir(root, page, &snapshots);
-		let devices = devices.iter().copied().filter(|&device| {
-			// An unchanged page is only rendered again to settle screenshots
-			// left pending by an earlier run, so a stale one is not accepted.
-			text.is_err() || mode == UpdateMode::Always || has_pending(&dir, device)
-		});
+		let mut page_ok = text.is_ok();
 
-		for device in devices {
+		if page_ok && mode != UpdateMode::Always {
+			// Screenshots are only taken for a new or changed page. Any left
+			// pending are from a change since reverted: remove them, so a stale
+			// one is not accepted.
+			remove_pending_screenshots(&snapshot_dir(root, page, &snapshots));
+			passed += 1;
+
+			continue;
+		}
+
+		for &device in devices {
 			if browser == Some(false) {
 				break;
 			}
@@ -228,12 +227,18 @@ fn test(
 				// With `Always` a changed screenshot is saved, so an error is a
 				// real one: the stored image could not be read or written.
 				if mode == UpdateMode::Always {
-					failed += 1;
+					page_ok = false;
 					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name());
 				} else {
 					println!("{msg}\n");
 				}
 			}
+		}
+
+		if page_ok {
+			passed += 1;
+		} else {
+			failed += 1;
 		}
 	}
 
@@ -263,12 +268,13 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 	Ok(())
 }
 
-/// Whether a screenshot of `device` is pending in `dir`: a `.png.new` or a
-/// `.diff.png` from an earlier run.
-fn has_pending(dir: &Path, device: Device) -> bool {
-	let name = device.name();
-
-	dir.join(format!("{name}.png.new")).exists() || dir.join(format!("{name}.diff.png")).exists()
+/// Removes the screenshots pending in `dir`: `.png.new` and `.diff.png` files.
+fn remove_pending_screenshots(dir: &Path) {
+	for device in [Device::Desktop, Device::Mobile] {
+		let name = device.name();
+		let _ = std::fs::remove_file(dir.join(format!("{name}.png.new")));
+		let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
+	}
 }
 
 /// The chosen devices, or desktop and mobile if none was.
