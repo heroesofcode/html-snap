@@ -116,6 +116,9 @@ const CSS_JS: &str = r#"(() => {
     for (const rule of rules) {
       for (const line of rule.cssText.split('\n')) out += `  ${line.trim()}\n`;
     }
+    addImports(rules);
+  };
+  const addImports = rules => {
     for (const rule of rules) if (rule.styleSheet) addFile(rule.styleSheet);
   };
   const addFile = sheet => {
@@ -125,6 +128,7 @@ const CSS_JS: &str = r#"(() => {
   for (const sheet of document.styleSheets) {
     if (sheet.href) addFile(sheet);
     else if (!sheet.ownerNode?.textContent.trim()) add(sheet, '(added by JavaScript)');
+    else addImports(sheet.cssRules); // Its own rules are in the HTML.
   }
   for (const sheet of document.adoptedStyleSheets) add(sheet, '(added by JavaScript)');
   return out;
@@ -304,6 +308,7 @@ impl Browser {
 
 	/// Opens a page served at `url` and waits until it is rendered. It shares
 	/// no cookies or storage with the other pages, so their order is irrelevant.
+	/// What it leaves in memory is only freed when the browser closes.
 	pub(crate) fn open_url(&self, url: &str, device: Device) -> Result<Page> {
 		let context = self.inner.new_context().map_err(err)?;
 		let page = Page {
@@ -412,9 +417,12 @@ impl Page {
 		loop {
 			std::thread::sleep(Duration::from_millis(50));
 
-			// Fails while the page is going to another one.
+			// Fails while the page is going to another one. The empty page of a
+			// new tab is complete too, until the first one replaces it.
 			let state = self
-				.eval_string(&format!("document.readyState + ' ' + {HTML_JS}"))
+				.eval_string(&format!(
+					"(location.href === 'about:blank' ? 'blank' : document.readyState) + ' ' + {HTML_JS}"
+				))
 				.unwrap_or_default();
 			let complete = state.starts_with("complete ");
 			let busy = !requests
@@ -427,30 +435,31 @@ impl Page {
 				last = state;
 			}
 
-			if complete && loaded.is_none() {
-				loaded = Some(Instant::now());
-			}
+			if !complete {
+				// Also when the page went to another one: that one starts over.
+				loaded = None;
 
-			if complete && quiet_since.elapsed() >= QUIET {
-				return Ok(());
-			}
-
-			match loaded {
-				None if start.elapsed() > LOAD_TIMEOUT => {
+				if start.elapsed() > LOAD_TIMEOUT {
 					return Err(Error::Browser(format!(
 						"the page did not load in {}s",
 						LOAD_TIMEOUT.as_secs()
 					)));
 				}
-				Some(at) if at.elapsed() > SETTLE_TIMEOUT => {
-					eprintln!(
-						"html-snap: {url} was still changing {}s after it loaded: the snapshot may differ every time",
-						SETTLE_TIMEOUT.as_secs()
-					);
 
-					return Ok(());
-				}
-				_ => {}
+				continue;
+			}
+
+			if quiet_since.elapsed() >= QUIET {
+				return Ok(());
+			}
+
+			if loaded.get_or_insert_with(Instant::now).elapsed() > SETTLE_TIMEOUT {
+				eprintln!(
+					"html-snap: {url} was still changing {}s after it loaded: the snapshot may differ every time",
+					SETTLE_TIMEOUT.as_secs()
+				);
+
+				return Ok(());
 			}
 		}
 	}

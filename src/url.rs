@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use scraper::Html;
 use scraper::Node;
@@ -26,7 +27,7 @@ use crate::browser::Rendered;
 use crate::settings::VisualSettings;
 
 /// Folder of the URL snapshots, so they never mix with those of HTML files.
-const URL_DIR: &str = "_url";
+pub(crate) const URL_DIR: &str = "_url";
 
 /// Form fields and `<meta>` names holding a CSRF token: Django, Rails, Laravel,
 /// Spring, ASP.NET, Flask.
@@ -62,12 +63,18 @@ const ASSET_EXTS: &[&str] = &[
 	"eot",
 	"mp4",
 	"webm",
+	"wasm",
 	"webmanifest",
 ];
 
-/// Checks pages served at a URL. Keeps one browser open for all of them.
+/// Pages checked before the browser is restarted. Each one is opened in its own
+/// incognito context, which `headless_chrome` has no way to dispose of.
+const PAGES_PER_BROWSER: usize = 40;
+
+/// Checks pages served at a URL. Keeps a browser open between them.
 pub struct UrlChecker {
-	browser: Arc<Browser>,
+	/// The browser, and how many pages it checked.
+	browser: Mutex<(Arc<Browser>, usize)>,
 	ignore: Vec<String>,
 	selectors: Vec<Selector>,
 }
@@ -85,10 +92,25 @@ impl UrlChecker {
 		let browser = crate::page::shared_browser().map_err(|e| format!("html-snap: {e}"))?;
 
 		Ok(Self {
-			browser,
+			browser: Mutex::new((browser, 0)),
 			ignore: ignore.to_vec(),
 			selectors,
 		})
+	}
+
+	/// The browser to check one page with. The old one closes when the checks
+	/// still using it finish.
+	fn browser(&self) -> Result<Arc<Browser>, String> {
+		let mut slot = self.browser.lock().unwrap_or_else(|e| e.into_inner());
+
+		if slot.1 >= PAGES_PER_BROWSER {
+			let new = Browser::launch().map_err(|e| format!("html-snap: {e}"))?;
+			*slot = (Arc::new(new), 0);
+		}
+
+		slot.1 += 1;
+
+		Ok(Arc::clone(&slot.0))
 	}
 
 	/// Checks the page at `url` against `page.snap` in [`url_snapshot_dir`]. As
@@ -112,17 +134,17 @@ impl UrlChecker {
 
 		// The text is always the desktop page, whatever the screenshots are of.
 		let opened = parse(url).and_then(|parsed| {
-			let page = self
-				.browser
+			let browser = self.browser()?;
+			let page = browser
 				.open_url(parsed.as_str(), Device::Desktop)
 				.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
 			let rendered = page
 				.rendered()
 				.map_err(|e| format!("html-snap: could not read {url}: {e}"))?;
 
-			Ok((parsed, page, rendered))
+			Ok((parsed, browser, page, rendered))
 		});
-		let (parsed, desktop, rendered) = match opened {
+		let (parsed, browser, desktop, rendered) = match opened {
 			Ok(opened) => opened,
 			Err(msg) => {
 				check.text = Err(msg);
@@ -150,7 +172,7 @@ impl UrlChecker {
 				Device::Mobile => None,
 			};
 			let png = page
-				.unwrap_or_else(|| self.browser.open_url(parsed.as_str(), device))
+				.unwrap_or_else(|| browser.open_url(parsed.as_str(), device))
 				.and_then(|page| self.screenshot(&page));
 			let screenshot = Screenshot::new(png, mode, |png| {
 				crate::visual::check(
@@ -181,7 +203,12 @@ impl UrlChecker {
 
 /// Folder holding the snapshots of the page at `url`:
 /// `http://localhost:8000/login/` is `<snapshots>/_url/login`. The host is not
-/// part of it, so a page has the same snapshot on any port.
+/// part of it, so a page has the same snapshot on any port, and neither is a
+/// `/` at the end.
+///
+/// A part of the path that is not a plain lowercase name, or has a query, gets
+/// a suffix: `/Blog?page=2` is `_url/blog_page_2~df358b22`. So
+/// different pages have different folders on every system.
 pub fn url_snapshot_dir(url: &str, snapshots: &Path) -> Result<PathBuf, String> {
 	Ok(snapshots.join(subdir(&parse(url)?)))
 }
@@ -197,34 +224,80 @@ fn parse(url: &str) -> Result<Url, String> {
 }
 
 fn subdir(url: &Url) -> PathBuf {
-	let mut name = url.path().trim_matches('/').to_string();
+	let path = url.path();
+	let path = path.strip_prefix('/').unwrap_or(path);
+	let path = path.strip_suffix('/').unwrap_or(path);
+	let mut parts: Vec<String> = path.split('/').map(str::to_string).collect();
 
 	// `/?q=a` and `/#/login` are pages of their own.
-	for (mark, part) in [("%3F", url.query()), ("%23", url.fragment())] {
-		if let Some(part) = part.filter(|p| !p.is_empty()) {
-			name.push_str(mark);
-			name.push_str(&part.replace('/', "%2F"));
+	if let Some(last) = parts.last_mut() {
+		for (mark, part) in [('?', url.query()), ('#', url.fragment())] {
+			if let Some(part) = part.filter(|p| !p.is_empty()) {
+				last.push(mark);
+				last.push_str(part);
+			}
 		}
 	}
 
 	let mut dir = PathBuf::from(URL_DIR);
 
-	for segment in name.split('/').filter(|s| !s.is_empty()) {
-		// Characters not allowed in Windows file names.
-		let mut safe = String::new();
-
-		for c in segment.chars() {
-			if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\\') {
-				safe.push_str(&format!("%{:02X}", c as u32));
-			} else {
-				safe.push(c);
-			}
-		}
-
-		dir.push(safe);
+	// The root page has a single, empty part.
+	if parts != [""] {
+		dir.extend(parts.iter().map(|part| folder_name(part)));
 	}
 
 	dir
+}
+
+/// `part` itself if it is a plain name, else a readable version of it with a
+/// hash, which makes it unique.
+fn folder_name(part: &str) -> String {
+	if is_plain_name(part) {
+		return part.to_string();
+	}
+
+	let readable: String = part
+		.chars()
+		.take(60)
+		.map(|c| {
+			if c.is_ascii_alphanumeric() || c == '-' {
+				c.to_ascii_lowercase()
+			} else {
+				'_'
+			}
+		})
+		.collect();
+	// FNV-1a: the standard library's hash may change between versions of Rust.
+	let hash = part.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+		(hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+	});
+
+	format!("{readable}~{hash:08x}")
+}
+
+/// Whether `part` can be a folder as it is, on every system, and is not taken
+/// for something else.
+fn is_plain_name(part: &str) -> bool {
+	let base = part.split('.').next().unwrap_or_default();
+	// Device names on Windows, with any extension.
+	let device = matches!(base, "con" | "prn" | "aux" | "nul")
+		|| (base.len() == 4
+			&& (base.starts_with("com") || base.starts_with("lpt"))
+			&& base.ends_with(|c: char| c.is_ascii_digit()));
+	// The files of the page above, and folders `review` skips.
+	let taken = part.starts_with("page.snap")
+		|| part.starts_with("desktop.")
+		|| part.starts_with("mobile.")
+		|| matches!(part, "target" | "node_modules");
+
+	(1..=80).contains(&part.len())
+		&& !part.starts_with('.')
+		&& !part.ends_with('.')
+		&& !device
+		&& !taken
+		&& part
+			.bytes()
+			.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
 }
 
 /// The text snapshot of a rendered page: the normalized page, then its CSS.
@@ -459,17 +532,22 @@ fn is_hex_hash(s: &str, min: usize) -> bool {
 		&& s.bytes().any(|b| b.is_ascii_alphabetic())
 }
 
-/// 8 characters of base64 or base32, told from a word (`homepage`, `DarkMode`)
-/// by its capitals and digits.
+/// 8 characters of base64, base36 or base32, told from a word (`homepage`,
+/// `DarkMode`, `version2`) by its capitals and digits.
 fn is_mixed_hash(s: &str) -> bool {
 	let upper = s.bytes().filter(u8::is_ascii_uppercase).count();
 	let digits = s.bytes().filter(u8::is_ascii_digit).count();
+	// `k3lm9xq2`, but not `photos12`.
+	let digit_inside = s
+		.as_bytes()
+		.windows(2)
+		.any(|w| w[0].is_ascii_digit() && w[1].is_ascii_alphabetic());
 
 	s.len() == 8
 		&& s
 			.bytes()
 			.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-		&& ((upper > 0 && digits > 0) || upper > 2)
+		&& ((upper > 0 && digits > 0) || upper > 2 || (digits > 1 && digit_inside))
 }
 
 #[cfg(test)]
@@ -490,6 +568,21 @@ mod tests {
 	}
 
 	#[test]
+	#[ignore = "needs a browser"]
+	fn browser_is_restarted() {
+		let checker = UrlChecker::new(&[]).unwrap();
+		let first = checker.browser().unwrap();
+
+		for _ in 1..PAGES_PER_BROWSER {
+			assert!(Arc::ptr_eq(&first, &checker.browser().unwrap()));
+		}
+
+		let second = checker.browser().unwrap();
+		assert!(!Arc::ptr_eq(&first, &second));
+		assert!(Arc::ptr_eq(&second, &checker.browser().unwrap()));
+	}
+
+	#[test]
 	fn folders() {
 		let dir = |url: &str| url_snapshot_dir(url, Path::new("s")).unwrap();
 
@@ -498,10 +591,73 @@ mod tests {
 			dir("http://localhost:8000/blog/a/"),
 			Path::new("s/_url/blog/a")
 		);
-		assert_eq!(dir("http://x/a?q=b/c"), Path::new("s/_url/a%3Fq=b%2Fc"));
-		assert_eq!(dir("http://x/#/login"), Path::new("s/_url/%23%2Flogin"));
 		assert_eq!(dir("http://x/../../etc"), Path::new("s/_url/etc"));
-		assert_eq!(dir("http://x/a:b"), Path::new("s/_url/a%3Ab"));
+		assert_eq!(dir("http://x/a"), dir("http://y:1/a/"));
+	}
+
+	/// Distinct pages never share a folder, not even where case is ignored, and
+	/// the names are valid on Windows.
+	#[test]
+	fn folders_are_distinct_and_portable() {
+		let long = format!("/{}", "a".repeat(400));
+		let paths = [
+			"/",
+			"/a",
+			"/A",
+			"/a?q=b",
+			"/a%3Fq=b",
+			"/a%3fq=b",
+			"/a#q=b",
+			"/a%23q=b",
+			"/a:b",
+			"/a_b",
+			"/a%3Ab",
+			"/a//b",
+			"/a/b",
+			"/?q",
+			"/#/login",
+			"/login",
+			"/con",
+			"/CON.txt",
+			"/report.",
+			"/report",
+			"/a/page.snap",
+			"/a/desktop.png",
+			"/target/x",
+			"/.well-known/x",
+			"/ol%C3%A1",
+			&long,
+		];
+		let dirs: Vec<_> = paths
+			.iter()
+			.map(|p| {
+				url_snapshot_dir(&format!("http://x{p}"), Path::new(""))
+					.unwrap()
+					.to_string_lossy()
+					.replace('\\', "/")
+			})
+			.collect();
+
+		for (i, dir) in dirs.iter().enumerate() {
+			assert!(!dirs[..i].contains(dir), "{} {dir}", paths[i]);
+			assert_eq!(*dir, dir.to_lowercase());
+
+			for name in dir.split('/').skip(1) {
+				assert!(name.len() < 100, "{name}");
+				assert!(!name.ends_with('.') && !name.starts_with('.'), "{name}");
+				assert!(
+					name
+						.chars()
+						.all(|c| c.is_ascii_alphanumeric() || "_-.~".contains(c)),
+					"{name}"
+				);
+				assert!(
+					!["con", "target", "page.snap", "desktop.png"].contains(&name)
+						&& !name.starts_with("con."),
+					"{name}"
+				);
+			}
+		}
 	}
 
 	#[test]
@@ -518,6 +674,8 @@ mod tests {
 			("/assets/index-Bs-3kLmP.js", "/assets/index-[hash].js"),
 			("/assets/index-BsXkLmPq.css", "/assets/index-[hash].css"),
 			("main-5KX7ZQ2A.js", "main-[hash].js"),
+			("index-k3lm9xq2.js", "index-[hash].js"),
+			("/pkg/app_bg-BsX3kLmP.wasm", "/pkg/app_bg-[hash].wasm"),
 			("/static/js/main.0a1b2c3d.js", "/static/js/main.[hash].js"),
 			("main.0a1b2c3d.chunk.js", "main.[hash].chunk.js"),
 			("/static/base.5af66c1b1797.css", "/static/base.[hash].css"),
@@ -536,6 +694,8 @@ mod tests {
 			"/static/style.css",
 			"/static/site-homepage.js",
 			"logo-DarkMode.svg",
+			"site-version2.js",
+			"trip-photos12.jpg",
 			"report-20261218.png",
 			"jquery-3.7.1.min.js",
 			"app.js?v=2",

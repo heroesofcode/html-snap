@@ -202,16 +202,14 @@ fn test_urls(
 	devices: &[Device],
 	mode: UpdateMode,
 ) -> Result<bool> {
-	// Two pages saving to the same folder would overwrite each other. Lowercase:
-	// on macOS and Windows `/A` and `/a` are the same folder.
+	// `/a` and `/a/` save to the same folder: they would overwrite each other.
 	let mut dirs = HashMap::new();
 	let mut pages = Vec::new();
 
 	for url in urls {
 		let dir = url_snapshot_dir(url, snapshots).map_err(anyhow::Error::msg)?;
-		let key = dir.to_string_lossy().to_lowercase();
 
-		match dirs.insert(key, url) {
+		match dirs.insert(dir.clone(), url) {
 			None => pages.push(url),
 			Some(other) if other == url => {}
 			Some(other) => anyhow::bail!(

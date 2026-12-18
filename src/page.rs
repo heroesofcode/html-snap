@@ -323,6 +323,13 @@ pub(crate) fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
 
 	let mut out = base;
 
+	// Kept for the pages served at a URL.
+	if let Some(Component::Normal(first)) = rel.components().next()
+		&& first.eq_ignore_ascii_case(crate::url::URL_DIR)
+	{
+		out.push("_html");
+	}
+
 	for component in rel.components() {
 		match component {
 			Component::Normal(part) => out.push(part),
@@ -541,6 +548,14 @@ mod tests {
 		assert_eq!(
 			snapshot_subdir(Path::new("/repo"), Path::new("/other/page.html")),
 			Path::new("_external/other/page.html")
+		);
+	}
+
+	#[test]
+	fn url_folder_is_not_shared() {
+		assert_eq!(
+			snapshot_subdir(Path::new("/repo"), Path::new("/repo/_url/login.html")),
+			Path::new("_html/_url/login.html")
 		);
 	}
 

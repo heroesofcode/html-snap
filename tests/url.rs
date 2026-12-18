@@ -21,6 +21,7 @@ use html_snap::UrlChecker;
 /// Like a built single-page app: empty HTML, drawn by a module after a slow
 /// request.
 const APP: &str = r#"<!doctype html><html><head><title>App</title>
+<style>@import "/imported.css";</style>
 <link rel="stylesheet" href="/assets/index-HASH.css"></head>
 <body><div id="root">Loading</div><script type="module" src="/assets/index-HASH.js"></script></body></html>"#;
 const APP_JS: &str = r#"const r = await fetch('/api');
@@ -129,6 +130,7 @@ fn checks_rendered_pages() {
 		"<time>[ignored]</time>",
 		"src=\"/assets/index-[hash].js\"",
 		"--- css /assets/index-[hash].css ---\n  h1 { color: red; }\n",
+		"--- css /imported.css ---\n  h1 { color: red; }\n",
 		"--- css (added by JavaScript) ---\n  h1 { margin: 3px; }\n",
 	] {
 		assert!(snap.contains(part), "{part}\n{snap}");

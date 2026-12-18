@@ -14,7 +14,7 @@ cargo html-snap test \
   --url http://localhost:8000/login/
 ```
 
-Accepting and reviewing changes is [the same as with files](/guide/review). Snapshots are saved by path, so the port does not matter: `/login/` is `tests/snapshots/_url/login/`.
+Accepting and reviewing changes is [the same as with files](/guide/review). Snapshots are saved by path, so the port does not matter: `/login/` is `tests/snapshots/_url/login/`. Paths with a query, capitals or other characters get a short suffix, as in `_url/blog_page_2~<hash>/`.
 
 This needs a [Chromium-based browser](/guide/screenshots#browsers) and the server running, also on CI.
 
