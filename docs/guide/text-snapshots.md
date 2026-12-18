@@ -48,7 +48,9 @@ Line endings do not matter: a `page.snap` checked out with CRLF by Git for Windo
 | Option | |
 |---|---|
 | `--url <url>` | Check a page [served at a URL](/guide/urls) instead of files |
-| `--ignore <selector>` | Leave elements out of the snapshots of `--url` pages |
+| `--crawl` | Check [the whole site](/guide/urls#the-whole-site), following its links |
+| `--max-pages <n>` | Most pages to check with `--crawl`. Default: 100 |
+| `--ignore <selector>` | Leave elements out of the snapshots of a site |
 | `--accept` | Save new and changed snapshots and pass |
 | `--review` | Review new and changed snapshots right after |
 | `-d`, `--device <desktop\|mobile>` | Devices to take screenshots on. Default: both |

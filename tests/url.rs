@@ -1,11 +1,9 @@
 //! Checks pages served at a URL by a small server in the test. The pixels are
 //! not compared. Needs a Chromium-based browser. Run with `mise test-screenshot`.
 
-use std::io::BufRead;
-use std::io::BufReader;
-use std::io::Write;
+mod server;
+
 use std::net::TcpListener;
-use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -33,33 +31,15 @@ s.sheet.insertRule('h1 { margin: 3px }');"#;
 /// Serves the app, whose API answers with `name`. Every request gets new tokens
 /// and file names. Returns its address.
 fn serve(name: Arc<Mutex<&'static str>>) -> String {
-	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-	let origin = format!("http://{}", listener.local_addr().unwrap());
+	let count = AtomicU32::new(0);
 
-	std::thread::spawn(move || {
-		let count = Arc::new(AtomicU32::new(0));
-
-		for stream in listener.incoming().flatten() {
-			let name = Arc::clone(&name);
-			let count = Arc::clone(&count);
-			std::thread::spawn(move || answer(stream, &name, &count));
-		}
-	});
-
-	origin
+	server::serve(move |path| answer(path, &name, &count))
 }
 
-fn answer(mut stream: TcpStream, name: &Mutex<&'static str>, count: &AtomicU32) {
-	let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-	let Some(Ok(request)) = lines.next() else {
-		return;
-	};
-
-	while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
-
-	let path = request.split(' ').nth(1).unwrap_or("/");
+fn answer(path: &str, name: &Mutex<&'static str>, count: &AtomicU32) -> server::Answer {
 	let n = count.fetch_add(1, Ordering::SeqCst);
-	let (status, mime, body) = match path {
+
+	match path {
 		"/app" => (
 			"200 OK",
 			"text/html",
@@ -91,13 +71,7 @@ fn answer(mut stream: TcpStream, name: &Mutex<&'static str>, count: &AtomicU32) 
 			"text/html",
 			"<h1>Not found</h1>".to_string(),
 		),
-	};
-
-	let _ = write!(
-		stream,
-		"HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-		body.len()
-	);
+	}
 }
 
 fn read(path: &Path) -> String {
@@ -113,7 +87,9 @@ fn checks_rendered_pages() {
 	let snaps = dir.path();
 	let checker = UrlChecker::new(&["time".to_string()]).unwrap();
 	let check = |path: &str, devices: &[Device], mode| {
-		checker.check(&format!("{origin}{path}"), snaps, devices, mode)
+		checker
+			.check(&format!("{origin}{path}"), snaps, devices, mode)
+			.page
 	};
 
 	// Accepted with its screenshots, after the slow request.
@@ -184,7 +160,7 @@ fn fails_without_a_server() {
 	);
 
 	assert!(
-		check.text.unwrap_err().contains("could not open"),
+		check.page.text.unwrap_err().contains("could not open"),
 		"not a saved page"
 	);
 	assert!(!dir.path().join("_url").exists());

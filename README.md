@@ -28,7 +28,8 @@ Each page gets a text snapshot of its HTML, CSS and JavaScript, and desktop and 
 Start your server and give the URL of the page, which is compared as rendered by the browser:
 
 ```sh
-cargo html-snap test --url http://localhost:8000/login/
+cargo html-snap test --url http://localhost:8000/login/    # one page
+cargo html-snap test --url http://localhost:8000 --crawl   # the whole site, following its links
 ```
 
 See the [guide](https://heroesofcode.github.io/html-snap/guide/urls).

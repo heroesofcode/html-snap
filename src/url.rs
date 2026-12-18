@@ -79,6 +79,15 @@ pub struct UrlChecker {
 	selectors: Vec<Selector>,
 }
 
+/// What [`UrlChecker::check`] found for one page.
+#[derive(Debug)]
+pub struct UrlCheck {
+	pub page: PageCheck,
+	/// Where the links of the page lead to, as full URLs, in page order.
+	/// Without those to download a file and those in ignored elements.
+	pub links: Vec<String>,
+}
+
 impl UrlChecker {
 	/// Starts the browser, which is required here. `ignore` has CSS selectors
 	/// of the elements left out of the snapshots: dates, random content.
@@ -125,7 +134,7 @@ impl UrlChecker {
 		snapshots: &Path,
 		devices: &[Device],
 		mode: UpdateMode,
-	) -> PageCheck {
+	) -> UrlCheck {
 		let mut check = PageCheck {
 			text: Ok(()),
 			screenshots: Vec::new(),
@@ -149,19 +158,22 @@ impl UrlChecker {
 			Err(msg) => {
 				check.text = Err(msg);
 
-				return check;
+				return UrlCheck {
+					page: check,
+					links: Vec::new(),
+				};
 			}
 		};
 
 		let dir = snapshots.join(subdir(&parsed));
-		let text = snapshot(&parsed, &rendered, &self.selectors);
+		let (text, links) = snapshot(&parsed, &rendered, &self.selectors);
 		let was_pending = crate::html::is_pending(&dir);
 		check.text = crate::html::check_text(&dir, &text, mode);
 
 		if check.text.is_ok() && mode != UpdateMode::Always {
 			crate::page::remove_stale(&dir, was_pending, mode);
 
-			return check;
+			return UrlCheck { page: check, links };
 		}
 
 		let mut desktop = Some(desktop);
@@ -186,7 +198,7 @@ impl UrlChecker {
 			check.screenshots.push((device, screenshot));
 		}
 
-		check
+		UrlCheck { page: check, links }
 	}
 
 	fn screenshot(&self, page: &Page) -> crate::Result<Vec<u8>> {
@@ -300,10 +312,12 @@ fn is_plain_name(part: &str) -> bool {
 			.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
 }
 
-/// The text snapshot of a rendered page: the normalized page, then its CSS.
-fn snapshot(requested: &Url, page: &Rendered, ignore: &[Selector]) -> String {
+/// The text snapshot of a rendered page, the normalized page and then its CSS,
+/// and where its links lead to.
+fn snapshot(requested: &Url, page: &Rendered, ignore: &[Selector]) -> (String, Vec<String>) {
 	let mut doc = Html::parse_document(&page.html);
 	remove_ignored(&mut doc, ignore);
+	let links = links(&doc, &page.url);
 	mask_document(&mut doc);
 
 	let path_of = |url: &Url| url[url::Position::BeforePath..].to_string();
@@ -328,7 +342,32 @@ fn snapshot(requested: &Url, page: &Rendered, ignore: &[Selector]) -> String {
 	crate::html::print_document(&doc, &mut out);
 	out.push_str(&mask_hashes(&page.css));
 
-	mask_origin(&out, &requested.origin().ascii_serialization())
+	let text = mask_origin(&out, &requested.origin().ascii_serialization());
+
+	(text, links)
+}
+
+fn links(doc: &Html, page_url: &str) -> Vec<String> {
+	let Ok(mut base) = Url::parse(page_url) else {
+		return Vec::new();
+	};
+	let select = |selector| Selector::parse(selector).expect("valid");
+
+	if let Some(href) = doc
+		.select(&select("base[href]"))
+		.find_map(|el| el.attr("href"))
+		&& let Ok(url) = base.join(href)
+	{
+		base = url;
+	}
+
+	doc
+		.select(&select(
+			"a[href]:not([download]), area[href]:not([download])",
+		))
+		.filter_map(|el| base.join(el.attr("href")?).ok())
+		.map(String::from)
+		.collect()
 }
 
 /// Empties the elements matching `ignore`. The element itself stays, so its
@@ -564,7 +603,21 @@ mod tests {
 		};
 		let ignore: Vec<_> = ignore.iter().map(|s| Selector::parse(s).unwrap()).collect();
 
-		snapshot(&url, &page, &ignore)
+		snapshot(&url, &page, &ignore).0
+	}
+
+	#[test]
+	fn links_are_resolved() {
+		let found = |html: &str| links(&Html::parse_document(html), "http://x/a/b");
+
+		assert_eq!(
+			found("<a href=c>c</a><a href=/d>d</a><a>e</a><a href=f download>f</a><a href='//y/z'>z</a>"),
+			["http://x/a/c", "http://x/d", "http://y/z"]
+		);
+		assert_eq!(
+			found("<base href=/app/><a href=c>c</a>"),
+			["http://x/app/c"]
+		);
 	}
 
 	#[test]
@@ -752,7 +805,7 @@ mod tests {
 			url: "http://localhost:8000/login/?next=/admin/".to_string(),
 			status: 404,
 		};
-		let s = snapshot(&requested, &page, &[]);
+		let (s, _) = snapshot(&requested, &page, &[]);
 		assert!(
 			s.starts_with("---\nsource: /admin/\nredirected: /login/?next=/admin/\nstatus: 404\n---\n"),
 			"{s}"

@@ -31,11 +31,11 @@ run = "cargo doc --no-deps"
 run = "cargo fmt --all -- --check"
 
 [tasks.test-browser]
-run = "cargo test -- --ignored"
+run = "cargo test --all-features -- --ignored"
 
 # Any system: the pixels are not compared.
 [tasks.test-screenshot]
-run = "cargo test --test screenshot --test url -- --ignored"
+run = "cargo test --all-features --test screenshot --test url --test crawl -- --ignored"
 
 [tasks.snap]
 run = "cargo run -q --features cli --bin cargo-html-snap -- test"

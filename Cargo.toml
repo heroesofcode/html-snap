@@ -12,7 +12,7 @@ include = ["src/**/*", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [[bin]]
 name = "cargo-html-snap"
-path = "src/bin/cargo-html-snap.rs"
+path = "src/cli/main.rs"
 required-features = ["cli"]
 
 [dependencies]
@@ -23,8 +23,10 @@ ego-tree = "0.11.1"
 headless_chrome = "1.0.22"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 scraper = "0.29"
+serde = { version = "1.0.230", features = ["derive"], optional = true }
 similar = "3"
 thiserror = "2.0.21"
+toml = { version = "1.2.3", optional = true }
 url = "2.5.9"
 
 [target."cfg(windows)".dependencies]
@@ -33,7 +35,7 @@ winreg = "0.56"
 [features]
 default = []
 # `cargo html-snap` CLI to review pending screenshots.
-cli = ["dep:clap", "dep:anyhow"]
+cli = ["dep:clap", "dep:anyhow", "dep:serde", "dep:toml"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
