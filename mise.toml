@@ -33,6 +33,10 @@ run = "cargo fmt --all -- --check"
 [tasks.test-browser]
 run = "cargo test -- --ignored"
 
+# Any system: the pixels are not compared.
+[tasks.test-screenshot]
+run = "cargo test --test screenshot -- --ignored"
+
 [tasks.snap]
 run = "cargo run -q --features cli --bin cargo-html-snap -- test"
 

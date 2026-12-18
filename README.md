@@ -24,7 +24,7 @@ There are two kinds of snapshots:
 | Run with | `cargo html-snap test`, or `cargo test` with `assert_html_snapshot` | taken with the text snapshot when a page is new or changed, to see what changed; or `cargo test` with `assert_page_snapshot`, as the test itself |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
-| Needs a browser | no | yes (Chrome or Chromium) |
+| Needs a browser | no | yes (Chromium-based) |
 | Needs Rust test code | no with `cargo html-snap test`, so it works for any project | no, except with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
@@ -96,7 +96,7 @@ Diff image: tests/snapshots/site/index.html/desktop.diff.png
 
 - Only `page.snap` decides whether the check passes. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
 - A page that did not change does not open the browser.
-- Screenshots need Chrome or Chromium. Without it, a warning is shown and only the text snapshots are checked.
+- Screenshots need a Chromium-based browser. Without one, a warning is shown and only the text snapshots are checked.
 - `--accept` saves the screenshots of every page.
 
 ## Take screenshots: `cargo html-snap png`
@@ -106,7 +106,7 @@ cargo html-snap png site/index.html                 # index-desktop.png and inde
 cargo html-snap png site/index.html -d mobile -o docs/
 ```
 
-This only saves the images, to put in a README or send to someone. Nothing is compared. It needs Chrome or Chromium.
+This only saves the images, to put in a README or send to someone. Nothing is compared. It needs a Chromium-based browser.
 
 ## Tests in Rust
 
@@ -136,7 +136,7 @@ fn home() {
 
 Then run `cargo test`. It does what `cargo html-snap test` does for one page: the page is compared with its text snapshot, `page.snap`, and the test fails if the page is new or changed. When it is, screenshots on desktop and mobile are taken too, and a changed one gets a [diff image](#see-what-broke), so you see what changed on screen.
 
-The screenshots never fail the test, so it passes or fails the same on macOS and Linux. Without Chrome, a warning is printed and only the text snapshot is checked. A page that did not change does not open the browser.
+The screenshots never fail the test, so it passes or fails the same on macOS, Linux and Windows. Without a Chromium-based browser, a warning is printed and only the text snapshot is checked. A page that did not change does not open the browser.
 
 ### Screenshot tests: `assert_page_snapshot`
 
@@ -237,9 +237,9 @@ When `CI` is set, no snapshot is written: the check only fails. The diff images 
 
 ## Requirements
 
-Chrome or Chromium is needed for `assert_page_snapshot` and `cargo html-snap png`. `cargo html-snap test` uses it for the screenshots of what changed, and without it checks only the text snapshots.
+A Chromium-based browser (Chrome, Edge, Brave, Arc, Vivaldi, Opera or Chromium) is needed for `assert_page_snapshot` and `cargo html-snap png`. `cargo html-snap test` uses it for the screenshots of what changed, and without it checks only the text snapshots.
 
-If Chrome is not found, set `CHROME` to its binary:
+Your default browser is used if it is Chromium-based, then any other one found: see [Browsers](https://heroesofcode.github.io/html-snap/guide/screenshots#browsers). To choose one, set `CHROME` to its binary:
 
 ```sh
 CHROME="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" cargo test

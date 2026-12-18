@@ -88,7 +88,7 @@ pub fn check_html_snapshot(
 	let pending = pending_path(&path);
 
 	let new = html_snapshot(&root, &rel).map_err(|e| format!("html-snap: {e}"))?;
-	let old = fs::read_to_string(&path).ok();
+	let old = read_snap(&path);
 
 	if old.as_deref() == Some(new.as_str()) {
 		let _ = fs::remove_file(&pending);
@@ -120,6 +120,14 @@ pub fn check_html_snapshot(
 	}
 
 	Err(msg)
+}
+
+/// Reads a stored text snapshot. Git for Windows checks it out with `\r\n` by
+/// default, which is not a change.
+pub(crate) fn read_snap(path: &Path) -> Option<String> {
+	fs::read_to_string(path)
+		.ok()
+		.map(|text| text.replace("\r\n", "\n"))
 }
 
 /// Unified diff of two snapshots, `-` old and `+` new.
@@ -327,6 +335,36 @@ mod tests {
 		);
 		assert!(s.contains("--- js site/app.js ---\n  (missing)\n"), "{s}");
 		assert!(!s.contains("--- css https"), "{s}");
+	}
+
+	#[test]
+	fn line_endings_are_ignored() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		let page = Path::new("a.html");
+		let html = "<p title='a\nb'>one</p>\n<pre>x\ny</pre>\n<style>\np {}\n</style>\n";
+		fs::write(root.join("a.html"), html).unwrap();
+
+		let snaps = root.join("snaps");
+		check_html_snapshot(root, page, &snaps, UpdateMode::Always).unwrap();
+
+		// As checked out by Git for Windows.
+		let path = snaps.join("a.html/page.snap");
+		let crlf = fs::read_to_string(&path).unwrap().replace('\n', "\r\n");
+		fs::write(&path, &crlf).unwrap();
+		check_html_snapshot(root, page, &snaps, UpdateMode::No).unwrap();
+
+		fs::write(root.join("a.html"), html.replace('\n', "\r\n")).unwrap();
+		check_html_snapshot(root, page, &snaps, UpdateMode::No).unwrap();
+
+		// Only the line that changed is in the diff, after the `---` header.
+		fs::write(root.join("a.html"), html.replace("one", "two")).unwrap();
+		let err = check_html_snapshot(root, page, &snaps, UpdateMode::No).unwrap_err();
+		assert_eq!(
+			err.lines().filter(|l| l.starts_with('-')).count(),
+			2,
+			"{err}"
+		);
 	}
 
 	#[test]

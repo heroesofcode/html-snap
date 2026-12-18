@@ -30,6 +30,7 @@
 
 mod browser;
 mod error;
+mod finder;
 mod html;
 mod page;
 mod panel;

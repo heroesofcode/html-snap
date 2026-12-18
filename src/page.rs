@@ -88,8 +88,8 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 /// When the page is new or changed, screenshots on desktop and mobile are taken
 /// too, `desktop.png` and `mobile.png`, and a changed one gets a `.diff.png` to
 /// see what changed on screen. They never fail the test: screenshots depend on
-/// the system and its fonts, the text snapshot does not. Without Chrome, a
-/// warning is printed and only the text snapshot is checked.
+/// the system and its fonts, the text snapshot does not. Without a
+/// Chromium-based browser, a warning is printed and only the text snapshot is checked.
 ///
 /// `html_path` is relative to the crate root (where `Cargo.toml` is).
 ///
@@ -147,7 +147,7 @@ pub struct PageCheck {
 	/// The screenshots taken, by device. None are taken when the text snapshot
 	/// matched, unless updating.
 	pub screenshots: Vec<(Device, Screenshot)>,
-	/// Set when the browser could not be started (Chrome not found): no
+	/// Set when the browser could not be started (none was found): no
 	/// screenshot was taken.
 	pub browser_error: Option<crate::Error>,
 }

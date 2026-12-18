@@ -26,6 +26,9 @@ scraper = "0.29"
 similar = "3"
 thiserror = "2.0.21"
 
+[target."cfg(windows)".dependencies]
+winreg = "0.56"
+
 [features]
 default = []
 # `cargo html-snap` CLI to review pending screenshots.
