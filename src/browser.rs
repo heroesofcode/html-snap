@@ -631,6 +631,9 @@ impl Page {
 				_ => "no such element",
 			};
 
+			// Back in the same place, it may be moving again.
+			last.clear();
+
 			if late {
 				return Err(Error::Browser(format!(
 					"{problem}, after {}s",

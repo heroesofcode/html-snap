@@ -199,4 +199,8 @@ fn fails_if_a_step_cannot_be_done_on_mobile() {
 
 	let (ok, text) = run(root, &["--accept", "--scenario", "wide", "-d", "desktop"]);
 	assert!(ok, "{text}");
+
+	// Also when the snapshot, which is of the desktop, did not change.
+	let (ok, text) = run(root, &["--scenario", "wide"]);
+	assert!(!ok && text.contains("(on mobile)"), "{text}");
 }

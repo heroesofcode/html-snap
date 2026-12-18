@@ -219,16 +219,32 @@ impl UrlChecker {
 		};
 
 		let (text, links) = snapshot(url, &rendered, &self.selectors);
-		let mut ready = vec![(Device::Desktop, desktop)];
+		// Nothing is saved until every device is done: a step that cannot be done
+		// in one, such as a button hidden on mobile, is a failure. Each
+		// screenshot is taken as soon as its page is ready.
+		let changed = mode == UpdateMode::Always || !crate::html::is_saved(dir, &text);
+		let mut shots = Vec::new();
 
-		// The steps are done on every device before anything is saved: one where
-		// they cannot be done, such as a button hidden on mobile, is a failure.
-		if !steps.is_empty() && (mode == UpdateMode::Always || !crate::html::is_saved(dir, &text)) {
-			for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
-				match open(&browser, url, steps, device) {
-					Ok(page) => ready.push((device, page)),
-					Err(msg) => return UrlCheck::failed(format!("{msg} (on {})", device.name())),
+		if changed && devices.contains(&Device::Desktop) {
+			shots.push((Device::Desktop, self.screenshot(&desktop)));
+		}
+
+		drop(desktop);
+
+		for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
+			if steps.is_empty() {
+				if changed {
+					let page = browser.open_url(url.as_str(), device);
+					shots.push((device, page.and_then(|page| self.screenshot(&page))));
 				}
+
+				continue;
+			}
+
+			match open(&browser, url, steps, device) {
+				Ok(page) if changed => shots.push((device, self.screenshot(&page))),
+				Ok(_) => {}
+				Err(msg) => return UrlCheck::failed(format!("{msg} (on {})", device.name())),
 			}
 		}
 
@@ -241,12 +257,7 @@ impl UrlChecker {
 			return UrlCheck { page: check, links };
 		}
 
-		for &device in devices {
-			let page = match ready.iter().position(|(d, _)| *d == device) {
-				Some(i) => Ok(ready.swap_remove(i).1),
-				None => browser.open_url(url.as_str(), device),
-			};
-			let png = page.and_then(|page| self.screenshot(&page));
+		for (device, png) in shots {
 			let screenshot = Screenshot::new(png, mode, |png| {
 				crate::visual::check(
 					&dir.join(device.name()),
