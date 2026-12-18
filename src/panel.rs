@@ -42,21 +42,23 @@ pub(crate) fn render(old: &RgbaImage, new: &RgbaImage, diff: &VisualDiff) -> Rgb
 }
 
 /// Outline around `bounds`, a little outside it so the changed pixels stay
-/// visible, clipped to the column.
+/// visible. Near the edge of the column the part of the outline that falls
+/// outside is cut off, never moved inward over the change.
 fn draw_box(panel: &mut RgbaImage, b: Bounds, ox: u32, oy: u32, w: u32, h: u32, scale: u32) {
-	let t = (scale * 2 / 3).max(2);
+	let t = i64::from((scale * 2 / 3).max(2));
 	let margin = t + 2;
-	let x0 = b.x0.saturating_sub(margin);
-	let y0 = b.y0.saturating_sub(margin);
-	let x1 = (b.x1 + margin).min(w - 1);
-	let y1 = (b.y1 + margin).min(h - 1);
+	// The outline, before clipping; it may extend past the column.
+	let x0 = i64::from(b.x0) - margin;
+	let y0 = i64::from(b.y0) - margin;
+	let x1 = i64::from(b.x1) + margin;
+	let y1 = i64::from(b.y1) + margin;
 
-	for y in y0..=y1 {
-		for x in x0..=x1 {
-			let edge = x < x0 + t || x + t > x1 || y < y0 + t || y + t > y1;
+	for y in y0.max(0)..=y1.min(i64::from(h) - 1) {
+		for x in x0.max(0)..=x1.min(i64::from(w) - 1) {
+			let edge = x < x0 + t || x > x1 - t || y < y0 + t || y > y1 - t;
 
 			if edge {
-				panel.put_pixel(ox + x, oy + y, BOX);
+				panel.put_pixel(ox + x as u32, oy + y as u32, BOX);
 			}
 		}
 	}
@@ -195,6 +197,41 @@ mod tests {
 			assert_eq!(*panel.get_pixel(x + 20 - 3, header + 15), BOX);
 			assert_ne!(*panel.get_pixel(x + 20, header + 15), BOX);
 		}
+	}
+
+	#[test]
+	fn box_at_the_edge_never_covers_the_change() {
+		let old = RgbaImage::from_pixel(40, 30, Rgba([255, 255, 255, 255]));
+		let mut new = old.clone();
+		// Changes in two opposite corners: the box spans the whole image.
+		new.put_pixel(0, 0, Rgba([0, 0, 0, 255]));
+		new.put_pixel(39, 29, Rgba([0, 0, 0, 255]));
+
+		let diff = compare_images(&old, &new, 0);
+		let panel = render(&old, &new, &diff);
+
+		let header = GLYPH_H * 2 + 2 * 8;
+		let mid = 8 + 40 + 8;
+		// The outline is entirely outside the image, so nothing inside is blue.
+		assert_eq!(*panel.get_pixel(mid, header), Rgba([0, 0, 0, 255]));
+		assert_eq!(
+			*panel.get_pixel(mid + 39, header + 29),
+			Rgba([0, 0, 0, 255])
+		);
+		for y in 0..30 {
+			for x in 0..40 {
+				assert_ne!(*panel.get_pixel(mid + x, header + y), BOX);
+			}
+		}
+
+		// A change one pixel from the edge keeps its outline on the inner side.
+		let mut near = old.clone();
+		near.put_pixel(1, 10, Rgba([0, 0, 0, 255]));
+		let diff = compare_images(&old, &near, 0);
+		let panel = render(&old, &near, &diff);
+		assert_eq!(*panel.get_pixel(mid + 1, header + 10), Rgba([0, 0, 0, 255]));
+		assert_ne!(*panel.get_pixel(mid, header + 10), BOX);
+		assert_eq!(*panel.get_pixel(mid + 1, header + 10 - 4), BOX);
 	}
 
 	#[test]
