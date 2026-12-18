@@ -106,6 +106,10 @@ impl Pages {
 		if let Some(url) = self.asked.pop_front() {
 			self.checked += 1;
 
+			if let Some(route) = route(&url) {
+				self.routes.entry(route).or_default().checked += 1;
+			}
+
 			return Some(url);
 		}
 
@@ -252,8 +256,8 @@ fn matches(skip: &str, url: &Url) -> bool {
 			.collect()
 	};
 	let skip = parts(skip);
-	let page = parts(&match url.fragment() {
-		Some(fragment) => format!("{}#{fragment}", url.path()),
+	let page = parts(&match hash_route(url) {
+		Some((path, _)) => format!("{}#{path}", url.path()),
 		None => url.path().to_string(),
 	});
 
@@ -263,6 +267,14 @@ fn matches(skip: &str, url: &Url) -> bool {
 	}
 
 	page.len() >= skip.len() && skip.iter().zip(&page).all(|(s, p)| s == "*" || s == p)
+}
+
+/// The path and the query inside the hash of `url`: `/#/blog?page=2` has
+/// `/blog` and `page=2`.
+fn hash_route(url: &Url) -> Option<(&str, &str)> {
+	let fragment = url.fragment()?;
+
+	Some(fragment.split_once('?').unwrap_or((fragment, "")))
 }
 
 /// The route of a page that is one of many, `None` for a page of its own:
@@ -285,17 +297,23 @@ fn route(url: &Url) -> Option<String> {
 		.map(&mut part_of)
 		.collect();
 
-	if let Some(fragment) = url.fragment() {
+	let (hash_path, hash_query) = hash_route(url).unwrap_or_default();
+
+	if !hash_path.is_empty() {
 		out.push("#".to_string());
 		out.extend(
-			fragment
+			hash_path
 				.split('/')
 				.filter(|p| !p.is_empty())
 				.map(&mut part_of),
 		);
 	}
 
-	let mut keys: Vec<_> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
+	let mut keys: Vec<_> = url
+		.query_pairs()
+		.chain(url::form_urlencoded::parse(hash_query.as_bytes()))
+		.map(|(key, _)| key.into_owned())
+		.collect();
 	keys.sort();
 	keys.dedup();
 
@@ -495,6 +513,24 @@ mod tests {
 	}
 
 	#[test]
+	fn pages_asked_for_count_for_their_route() {
+		let mut pages = Pages::new(&urls(&["/p/1", "/p/2"]), crawl(&[], 100)).unwrap();
+		let mut checked = Vec::new();
+
+		while let Some(url) = pages.next() {
+			pages.add_links(&url, &urls(&["/p/3", "/p/4"]), Path::new(""));
+			checked.push(path_of(&url));
+		}
+
+		assert_eq!(checked, ["/p/1", "/p/2", "/p/3"]);
+		let notes = pages.notes().join("\n");
+		assert!(
+			notes.contains("1 more like /p/4 not checked: 3 of"),
+			"{notes}"
+		);
+	}
+
+	#[test]
 	fn without_crawling_no_link_is_followed() {
 		let mut pages = Pages::new(&urls(&["/", "/"]), None).unwrap();
 		assert!(follow(&mut pages, &["/a"], Path::new("")).is_empty());
@@ -520,6 +556,8 @@ mod tests {
 		);
 		assert_eq!(route("/b?a=1&c=2"), route("/b?c=5&a=3"));
 		assert_eq!(route("/#/p/1"), route("/#/p/2"));
+		assert_eq!(route("/#/b?page=1"), route("/#/b?page=2"));
+		assert!(route("/#/b?page=1").is_some());
 		assert_ne!(route("/p/1"), route("/p/1/edit"));
 		assert_ne!(route("/p/1"), route("/q/1"));
 
@@ -542,6 +580,8 @@ mod tests {
 		assert!(!matches("/", "/a"));
 		assert!(!matches("/", "/#/a"));
 		assert!(matches("/#/logout", "/#/logout"));
+		assert!(matches("/#/logout", "/#/logout?next=/"));
+		assert!(matches("/logout", "/logout?next=/"));
 		assert!(matches("/#/admin", "/#/admin/users"));
 		assert!(matches("/#!/admin", "/#!/admin/users"));
 		assert!(!matches("/#/logout", "/#/login"));
