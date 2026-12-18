@@ -28,6 +28,16 @@ fn site() -> String {
 				 await fetch('/api'); $('.done').textContent = 'Saved ' + name; $('.done').hidden = false; };\
 				 </script>"
 			}
+			// The menu takes longer to slide in than the page to settle.
+			"/menu" => {
+				"<meta name=viewport content='width=device-width'>\
+				 <style>#menu { position: absolute; left: 0; transition: left 1.5s linear } \
+				 #menu.open { left: 900px } #item { width: 10px; height: 10px; padding: 0 } \
+				 @media (max-width: 600px) { #wide { display: none } }</style>\
+				 <button id=open onclick=\"menu.className = 'open'\">Open</button>\
+				 <button id=wide onclick=\"out.textContent = 'Wide'\">Wide</button><p id=out></p>\
+				 <div id=menu><button id=item onclick=\"out.textContent = 'Chosen'\"></button></div>"
+			}
 			"/api" => {
 				std::thread::sleep(std::time::Duration::from_millis(900));
 				"{}"
@@ -139,4 +149,54 @@ fn checks_the_page_after_the_steps() {
 
 	let (ok, text) = run(root, &["--scenario", "nope"]);
 	assert!(!ok && text.contains("no scenario \"nope\""), "{text}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn clicks_a_moving_element() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		format!(
+			"url = '{}'\n[[scenario]]\nname = 'menu'\npage = '/menu'\n\
+			 steps = [{{ click = '#open' }}, {{ click = '#item' }}]\n",
+			site()
+		),
+	)
+	.unwrap();
+
+	let (ok, text) = run(root, &["--accept", "--scenario", "menu", "-d", "desktop"]);
+	assert!(ok, "{text}");
+
+	let dir = html_snap::scenario_snapshot_dir("menu", &root.join("tests/snapshots"));
+	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+	assert!(snap.contains("Chosen"), "{snap}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn fails_if_a_step_cannot_be_done_on_mobile() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		format!(
+			"url = '{}'\n[[scenario]]\nname = 'wide'\npage = '/menu'\nsteps = [{{ click = '#wide' }}]\n",
+			site()
+		),
+	)
+	.unwrap();
+
+	let (ok, text) = run(root, &["--accept", "--scenario", "wide"]);
+	assert!(!ok, "{text}");
+	assert!(
+		text.contains("step 1 (click #wide)") && text.contains("(on mobile)"),
+		"{text}"
+	);
+	// Nothing saved, or the next run would pass.
+	assert!(!root.join("tests/snapshots").exists());
+
+	let (ok, text) = run(root, &["--accept", "--scenario", "wide", "-d", "desktop"]);
+	assert!(ok, "{text}");
 }

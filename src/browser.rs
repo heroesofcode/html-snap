@@ -556,7 +556,7 @@ impl Page {
 
 	fn step(&self, step: &Step) -> Result<()> {
 		let selector = step.selector();
-		self.wait_visible(selector)?;
+		self.wait_visible(selector, matches!(step, Step::Click { .. }))?;
 
 		match step {
 			Step::WaitFor { .. } => Ok(()),
@@ -589,27 +589,49 @@ impl Page {
 	}
 
 	/// Waits for the first element matching `selector` to be on screen or below.
-	fn wait_visible(&self, selector: &str) -> Result<()> {
+	/// With `still`, also for it to stop moving, such as a menu sliding in: a
+	/// click would miss it. One that never stops is accepted in the end.
+	fn wait_visible(&self, selector: &str, still: bool) -> Result<()> {
+		const STILL: Duration = Duration::from_millis(150);
+
 		let start = Instant::now();
 		let js = format!(
 			"(() => {{ let el; \
 			 try {{ el = document.querySelector({selector:?}); }} catch {{ return 'invalid'; }} \
 			 if (!el) return 'missing'; \
 			 const shown = el.getClientRects().length && getComputedStyle(el).visibility === 'visible'; \
-			 return shown ? 'shown' : 'hidden'; }})()"
+			 if (!shown) return 'hidden'; \
+			 const r = el.getBoundingClientRect(); \
+			 return 'shown ' + [r.x, r.y, r.width, r.height]; }})()"
 		);
+		let mut last = String::new();
+		let mut since = Instant::now();
 
 		loop {
 			// Fails while the page is going to another one.
 			let state = self.eval_string(&js).unwrap_or_default();
+			let late = start.elapsed() > STEP_TIMEOUT;
 			let problem = match state.as_str() {
-				"shown" => return Ok(()),
+				shown if shown.starts_with("shown") => {
+					if !still || late || (shown == last && since.elapsed() >= STILL) {
+						return Ok(());
+					}
+
+					if shown != last {
+						last = state;
+						since = Instant::now();
+					}
+
+					std::thread::sleep(Duration::from_millis(50));
+
+					continue;
+				}
 				"invalid" => return Err(Error::Browser("invalid CSS selector".to_string())),
 				"hidden" => "the element is hidden",
 				_ => "no such element",
 			};
 
-			if start.elapsed() > STEP_TIMEOUT {
+			if late {
 				return Err(Error::Browser(format!(
 					"{problem}, after {}s",
 					STEP_TIMEOUT.as_secs()

@@ -34,4 +34,4 @@ Each scenario has its own snapshots, in `tests/snapshots/_scenario/<name>/`, wit
 - Elements are found with CSS selectors. The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
 - After each step, html-snap waits until the page has no request in progress and stops changing. `wait-for` is for what comes later than that, and to be sure that the right screen is checked.
 - What was typed in a field is in the screenshots, but not in the text snapshot.
-- A scenario starts with no cookies, and is done once for each device. The forms are really sent: use a test database.
+- A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.

@@ -206,12 +206,7 @@ impl UrlChecker {
 
 		// The text is always the desktop page, whatever the screenshots are of.
 		let opened = self.browser().and_then(|browser| {
-			let page = browser
-				.open_url(url.as_str(), Device::Desktop)
-				.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
-			page
-				.run(steps)
-				.map_err(|e| format!("html-snap: {url}: {e}"))?;
+			let page = open(&browser, url, steps, Device::Desktop)?;
 			let rendered = page
 				.rendered()
 				.map_err(|e| format!("html-snap: could not read {url}: {e}"))?;
@@ -224,6 +219,19 @@ impl UrlChecker {
 		};
 
 		let (text, links) = snapshot(url, &rendered, &self.selectors);
+		let mut ready = vec![(Device::Desktop, desktop)];
+
+		// The steps are done on every device before anything is saved: one where
+		// they cannot be done, such as a button hidden on mobile, is a failure.
+		if !steps.is_empty() && (mode == UpdateMode::Always || !crate::html::is_saved(dir, &text)) {
+			for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
+				match open(&browser, url, steps, device) {
+					Ok(page) => ready.push((device, page)),
+					Err(msg) => return UrlCheck::failed(format!("{msg} (on {})", device.name())),
+				}
+			}
+		}
+
 		let was_pending = crate::html::is_pending(dir);
 		check.text = crate::html::check_text(dir, &text, mode);
 
@@ -233,21 +241,12 @@ impl UrlChecker {
 			return UrlCheck { page: check, links };
 		}
 
-		let mut desktop = Some(desktop);
-
 		for &device in devices {
-			let page = match device {
-				Device::Desktop => desktop.take().map(Ok),
-				Device::Mobile => None,
+			let page = match ready.iter().position(|(d, _)| *d == device) {
+				Some(i) => Ok(ready.swap_remove(i).1),
+				None => browser.open_url(url.as_str(), device),
 			};
-			let png = page
-				.unwrap_or_else(|| {
-					let page = browser.open_url(url.as_str(), device)?;
-					page.run(steps)?;
-
-					Ok(page)
-				})
-				.and_then(|page| self.screenshot(&page));
+			let png = page.and_then(|page| self.screenshot(&page));
 			let screenshot = Screenshot::new(png, mode, |png| {
 				crate::visual::check(
 					&dir.join(device.name()),
@@ -285,6 +284,18 @@ impl UrlChecker {
 /// different pages have different folders on every system.
 pub fn url_snapshot_dir(url: &str, snapshots: &Path) -> Result<PathBuf, String> {
 	Ok(snapshots.join(subdir(&parse(url)?)))
+}
+
+/// Opens the page at `url` and does `steps` in it.
+fn open(browser: &Browser, url: &Url, steps: &[Step], device: Device) -> Result<Page, String> {
+	let page = browser
+		.open_url(url.as_str(), device)
+		.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
+	page
+		.run(steps)
+		.map_err(|e| format!("html-snap: {url}: {e}"))?;
+
+	Ok(page)
 }
 
 /// Folder holding the snapshots of the scenario `name`: `login-error` is
