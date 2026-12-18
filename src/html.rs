@@ -41,9 +41,7 @@ pub fn html_snapshot(root: &Path, html_path: &Path) -> Result<String> {
 
 	let mut out = format!("---\nsource: {}\n---\n", slash(html_path));
 
-	for child in doc.tree.root().children() {
-		print_node(child, 0, &mut out);
-	}
+	print_document(&doc, &mut out);
 
 	let dir = file.parent().unwrap_or(root);
 
@@ -60,9 +58,6 @@ pub fn html_snapshot(root: &Path, html_path: &Path) -> Result<String> {
 	Ok(out)
 }
 
-/// Compares the text snapshot of `html_path` with
-/// `<snapshots>/<html_path>/page.snap`. On a new or changed page returns the
-/// failure message, with a diff; `mode` decides what is written.
 /// Folder holding a page's snapshots: `page.snap`, and `desktop.png` and
 /// `mobile.png` from `cargo html-snap test`. `site/index.html` is
 /// `<snapshots>/site/index.html/`. `html_path` is relative to `root`.
@@ -74,6 +69,9 @@ pub fn snapshot_dir(root: &Path, html_path: &Path, snapshots: &Path) -> PathBuf 
 	snapshots.join(snapshot_subdir(&root, &file))
 }
 
+/// Compares the text snapshot of `html_path` with
+/// `<snapshots>/<html_path>/page.snap`. On a new or changed page returns the
+/// failure message, with a diff; `mode` decides what is written.
 pub fn check_html_snapshot(
 	root: &Path,
 	html_path: &Path,
@@ -84,20 +82,30 @@ pub fn check_html_snapshot(
 	let file = root.join(html_path);
 	let file = file.canonicalize().unwrap_or(file);
 	let rel = file.strip_prefix(&root).unwrap_or(html_path).to_path_buf();
-	let path = snapshot_dir(&root, html_path, snapshots).join(SNAP_FILE);
-	let pending = pending_path(&path);
-
 	let new = html_snapshot(&root, &rel).map_err(|e| format!("html-snap: {e}"))?;
+
+	check_text(&snapshot_dir(&root, html_path, snapshots), &new, mode)
+}
+
+/// Whether the folder `dir` of a page has a text snapshot waiting for review.
+pub(crate) fn is_pending(dir: &Path) -> bool {
+	pending_path(&dir.join(SNAP_FILE)).exists()
+}
+
+/// Compares a page's text snapshot with `page.snap` in `dir`.
+pub(crate) fn check_text(dir: &Path, new: &str, mode: UpdateMode) -> Result<(), String> {
+	let path = dir.join(SNAP_FILE);
+	let pending = pending_path(&path);
 	let old = read_snap(&path);
 
-	if old.as_deref() == Some(new.as_str()) {
+	if old.as_deref() == Some(new) {
 		let _ = fs::remove_file(&pending);
 
 		return Ok(());
 	}
 
 	if mode == UpdateMode::Always {
-		write(&path, &new).map_err(|e| e.to_string())?;
+		write(&path, new).map_err(|e| e.to_string())?;
 		let _ = fs::remove_file(&pending);
 		eprintln!("html-snap: updated {}", path.display());
 
@@ -109,12 +117,12 @@ pub fn check_html_snapshot(
 		Some(old) => format!(
 			"html-snap: snapshot mismatch: {}\n{}",
 			path.display(),
-			diff_text(old, &new)
+			diff_text(old, new)
 		),
 	};
 
 	if mode == UpdateMode::New {
-		write(&pending, &new).map_err(|e| e.to_string())?;
+		write(&pending, new).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
 		msg.push_str("\nRun `cargo html-snap review` to accept or reject it.");
 	}
@@ -139,6 +147,17 @@ pub fn diff_text(old: &str, new: &str) -> String {
 		.to_string()
 }
 
+pub(crate) fn is_void(name: &str) -> bool {
+	VOID.contains(&name)
+}
+
+/// Prints the page in its normalized form.
+pub(crate) fn print_document(doc: &Html, out: &mut String) {
+	for child in doc.tree.root().children() {
+		print_node(child, 0, out);
+	}
+}
+
 fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String) {
 	let pad = "  ".repeat(depth);
 
@@ -155,7 +174,7 @@ fn print_node(node: ego_tree::NodeRef<'_, Node>, depth: usize, out: &mut String)
 			let open = open_tag(el);
 			let name = el.name();
 
-			if VOID.contains(&name) {
+			if is_void(name) {
 				out.push_str(&format!("{pad}{open}\n"));
 
 				return;

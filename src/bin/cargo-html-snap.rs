@@ -1,6 +1,7 @@
 //! `cargo html-snap`: check pages against text snapshots (with screenshots to
 //! see what changed), and review pending snapshots.
 
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::io::Write;
 use std::path::Path;
@@ -12,11 +13,14 @@ use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
 use html_snap::Device;
+use html_snap::PageCheck;
 use html_snap::Screenshot;
 use html_snap::UpdateMode;
+use html_snap::UrlChecker;
 use html_snap::check_page;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
+use html_snap::url_snapshot_dir;
 
 #[derive(Parser)]
 #[command(
@@ -46,6 +50,14 @@ enum Command {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: every `.html` file under the root.
 		paths: Vec<PathBuf>,
+		/// Page served at a URL to check instead of files, as rendered by the
+		/// browser (required). Repeat it for more pages.
+		#[arg(long, value_name = "URL", conflicts_with = "paths")]
+		url: Vec<String>,
+		/// CSS selector of elements to leave out of the snapshots of `--url`
+		/// pages, such as dates. Repeat it for more.
+		#[arg(long, value_name = "SELECTOR", requires = "url")]
+		ignore: Vec<String>,
 		/// Where snapshots are stored, relative to the root.
 		#[arg(long, default_value = "tests/snapshots")]
 		snapshots: PathBuf,
@@ -90,6 +102,8 @@ fn main() -> Result<ExitCode> {
 	let ok = match &cli.command {
 		Command::Test {
 			paths,
+			url,
+			ignore,
 			snapshots,
 			accept,
 			review,
@@ -101,7 +115,12 @@ fn main() -> Result<ExitCode> {
 				UpdateMode::from_env()
 			};
 
-			let ok = test(&cli.root, paths, snapshots, &devices(device), mode)?;
+			let devices = devices(device);
+			let ok = if url.is_empty() {
+				test(&cli.root, paths, snapshots, &devices, mode)?
+			} else {
+				test_urls(&cli.root.join(snapshots), url, ignore, &devices, mode)?
+			};
 
 			if *review && !ok {
 				let pending = find_pending(&cli.root)?;
@@ -158,34 +177,12 @@ fn test(
 
 	for page in &pages {
 		let check = check_page(root, page, &snapshots, devices, mode);
-		let page_passed = check.passed();
 
-		match &check.text {
-			Ok(()) => println!("ok    {}", page.display()),
-			Err(msg) => println!("FAIL  {}\n{msg}\n", page.display()),
-		}
-
-		if let Some(e) = check.browser_error {
-			eprintln!("warning: screenshots skipped: {e}\n");
+		if check.browser_error.is_some() {
 			devices = &[];
 		}
 
-		for (device, screenshot) in check.screenshots {
-			match screenshot {
-				Screenshot::Matched => {}
-				Screenshot::Changed(msg) => println!("{msg}\n"),
-				Screenshot::Failed(msg) => {
-					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name())
-				}
-				Screenshot::NotTaken(e) => eprintln!(
-					"warning: no {} screenshot of {}: {e}\n",
-					device.name(),
-					page.display()
-				),
-			}
-		}
-
-		if page_passed {
+		if report(&page.display().to_string(), &check) {
 			passed += 1;
 		} else {
 			failed += 1;
@@ -195,6 +192,72 @@ fn test(
 	println!("\n{passed} passed, {failed} failed");
 
 	Ok(failed == 0)
+}
+
+/// Checks the pages served at `urls`; returns whether all of them matched.
+fn test_urls(
+	snapshots: &Path,
+	urls: &[String],
+	ignore: &[String],
+	devices: &[Device],
+	mode: UpdateMode,
+) -> Result<bool> {
+	// `/a` and `/a/` save to the same folder: they would overwrite each other.
+	let mut dirs = HashMap::new();
+	let mut pages = Vec::new();
+
+	for url in urls {
+		let dir = url_snapshot_dir(url, snapshots).map_err(anyhow::Error::msg)?;
+
+		match dirs.insert(dir.clone(), url) {
+			None => pages.push(url),
+			Some(other) if other == url => {}
+			Some(other) => anyhow::bail!(
+				"{other} and {url} have the same snapshot, {}: check them apart, with a different --snapshots",
+				dir.display()
+			),
+		}
+	}
+
+	let checker = UrlChecker::new(ignore).map_err(anyhow::Error::msg)?;
+	let mut failed = 0;
+
+	for url in &pages {
+		if !report(url, &checker.check(url, snapshots, devices, mode)) {
+			failed += 1;
+		}
+	}
+
+	println!("\n{} passed, {failed} failed", pages.len() - failed);
+
+	Ok(failed == 0)
+}
+
+/// Prints what was found for a page; returns whether it passed.
+fn report(page: &str, check: &PageCheck) -> bool {
+	match &check.text {
+		Ok(()) => println!("ok    {page}"),
+		Err(msg) => println!("FAIL  {page}\n{msg}\n"),
+	}
+
+	if let Some(e) = &check.browser_error {
+		eprintln!("warning: screenshots skipped: {e}\n");
+	}
+
+	for (device, screenshot) in &check.screenshots {
+		match screenshot {
+			Screenshot::Matched => {}
+			Screenshot::Changed(msg) => println!("{msg}\n"),
+			Screenshot::Failed(msg) => {
+				println!("FAIL  {page} ({})\n{msg}\n", device.name())
+			}
+			Screenshot::NotTaken(e) => {
+				eprintln!("warning: no {} screenshot of {page}: {e}\n", device.name())
+			}
+		}
+	}
+
+	check.passed()
 }
 
 /// The chosen devices, or desktop and mobile if none was.

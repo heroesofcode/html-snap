@@ -2,20 +2,25 @@
 //! screenshots. Needs a Chromium-based browser installed (or `CHROME` pointing
 //! at the binary): see [`crate::finder`].
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
+use std::time::Instant;
 
 use base64::Engine;
 use headless_chrome::LaunchOptions;
 use headless_chrome::Tab;
 use headless_chrome::protocol::cdp::Emulation;
+use headless_chrome::protocol::cdp::Network;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshot;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
 use headless_chrome::protocol::cdp::Page::GetLayoutMetrics;
 use headless_chrome::protocol::cdp::Page::Viewport;
+use headless_chrome::protocol::cdp::types::Event;
 
 use crate::Error;
 use crate::Result;
@@ -88,6 +93,48 @@ const RESTORE_SCROLLERS_JS: &str = r#"(() => {
   }
   delete window.__htmlSnapSaved;
 })()"#;
+
+/// How long a page served at a URL may take to load.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a loaded page may take to stop changing.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// A page with no request and no change for this long is ready.
+const QUIET: Duration = Duration::from_millis(500);
+
+const HTML_JS: &str = "(document.doctype ? `<!DOCTYPE ${document.doctype.name}>` : '') \
+    + document.documentElement.outerHTML";
+
+/// The CSS rules not in the HTML: stylesheets from the same server, and rules
+/// added by JavaScript. Read from the parsed rules, one per line, since built
+/// files are minified in a single one.
+const CSS_JS: &str = r#"(() => {
+  let out = '';
+  const add = (sheet, name) => {
+    let rules;
+    try { rules = [...sheet.cssRules]; } catch { return; }
+    if (rules.length) out += `\n--- css ${name} ---\n`;
+    for (const rule of rules) {
+      for (const line of rule.cssText.split('\n')) out += `  ${line.trim()}\n`;
+    }
+    addImports(rules);
+  };
+  const addImports = rules => {
+    for (const rule of rules) if (rule.styleSheet) addFile(rule.styleSheet);
+  };
+  const addFile = sheet => {
+    const url = new URL(sheet.href, location.href);
+    if (url.origin === location.origin) add(sheet, url.pathname + url.search);
+  };
+  for (const sheet of document.styleSheets) {
+    if (sheet.href) addFile(sheet);
+    else if (!sheet.ownerNode?.textContent.trim()) add(sheet, '(added by JavaScript)');
+    else addImports(sheet.cssRules); // Its own rules are in the HTML.
+  }
+  for (const sheet of document.adoptedStyleSheets) add(sheet, '(added by JavaScript)');
+  return out;
+})()"#;
+
+const STATUS_JS: &str = "performance.getEntriesByType('navigation')[0]?.responseStatus || 0";
 
 /// CSS injected in every page so screenshots are stable. Scrollbars are
 /// hidden: they differ between systems and take width from the page.
@@ -253,8 +300,30 @@ impl Browser {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
 		};
+		page.emulate(device)?;
+		page.load(url)?;
 
-		let tab = &page.tab;
+		Ok(page)
+	}
+
+	/// Opens a page served at `url` and waits until it is rendered. It shares
+	/// no cookies or storage with the other pages, so their order is irrelevant.
+	/// What it leaves in memory is only freed when the browser closes.
+	pub(crate) fn open_url(&self, url: &str, device: Device) -> Result<Page> {
+		let context = self.inner.new_context().map_err(err)?;
+		let page = Page {
+			tab: context.new_tab().map_err(err)?,
+		};
+		page.emulate(device)?;
+		page.load_rendered(url)?;
+
+		Ok(page)
+	}
+}
+
+impl Page {
+	fn emulate(&self, device: Device) -> Result<()> {
+		let tab = &self.tab;
 		let (width, height, scale) = device.viewport();
 		let mobile = device == Device::Mobile;
 
@@ -282,21 +351,158 @@ impl Browser {
 				.map_err(err)?;
 		}
 
-		page.load(url)?;
-
-		Ok(page)
+		Ok(())
 	}
-}
 
-impl Page {
 	fn load(&self, url: &str) -> Result<()> {
 		let tab = &self.tab;
 		tab.set_default_timeout(Duration::from_secs(30));
 		tab.navigate_to(url).map_err(err)?;
 		tab.wait_until_navigated().map_err(err)?;
 
-		self.stabilize()
+		self.stabilize("")
 	}
+
+	/// Loads `url` and waits until the page has no request in progress and its
+	/// HTML stops changing: an app draws itself after the page loads.
+	fn load_rendered(&self, url: &str) -> Result<()> {
+		let tab = &self.tab;
+		tab.set_default_timeout(LOAD_TIMEOUT);
+
+		let requests = Arc::new(Mutex::new(HashSet::new()));
+		let seen = Arc::clone(&requests);
+		tab
+			.add_event_listener(Arc::new(move |event: &Event| {
+				let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+
+				match event {
+					Event::NetworkRequestWillBeSent(e) => {
+						// These stay open for as long as the page does.
+						let stream = matches!(
+							e.params.Type,
+							Some(Network::ResourceType::EventSource | Network::ResourceType::Media)
+						);
+
+						if !stream {
+							seen.insert(e.params.request_id.clone());
+						}
+					}
+					Event::NetworkLoadingFinished(e) => {
+						seen.remove(&e.params.request_id);
+					}
+					Event::NetworkLoadingFailed(e) => {
+						seen.remove(&e.params.request_id);
+					}
+					_ => {}
+				}
+			}))
+			.map_err(err)?;
+		tab
+			.call_method(Network::Enable {
+				max_total_buffer_size: None,
+				max_resource_buffer_size: None,
+				max_post_data_size: None,
+				report_direct_socket_traffic: None,
+				enable_durable_messages: None,
+			})
+			.map_err(err)?;
+
+		tab.navigate_to(url).map_err(err)?;
+
+		let start = Instant::now();
+		let mut loaded = None;
+		let mut last = String::new();
+		let mut quiet_since = Instant::now();
+
+		loop {
+			std::thread::sleep(Duration::from_millis(50));
+
+			// Fails while the page is going to another one. The empty page of a
+			// new tab is complete too, until the first one replaces it.
+			let state = self
+				.eval_string(&format!(
+					"(location.href === 'about:blank' ? 'blank' : document.readyState) + ' ' + {HTML_JS}"
+				))
+				.unwrap_or_default();
+			let complete = state.starts_with("complete ");
+			let busy = !requests
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.is_empty();
+
+			if !complete || busy || state != last {
+				quiet_since = Instant::now();
+				last = state;
+			}
+
+			if !complete {
+				// Also when the page went to another one: that one starts over.
+				loaded = None;
+
+				if start.elapsed() > LOAD_TIMEOUT {
+					return Err(Error::Browser(format!(
+						"the page did not load in {}s",
+						LOAD_TIMEOUT.as_secs()
+					)));
+				}
+
+				continue;
+			}
+
+			if quiet_since.elapsed() >= QUIET {
+				return Ok(());
+			}
+
+			if loaded.get_or_insert_with(Instant::now).elapsed() > SETTLE_TIMEOUT {
+				eprintln!(
+					"html-snap: {url} was still changing {}s after it loaded: the snapshot may differ every time",
+					SETTLE_TIMEOUT.as_secs()
+				);
+
+				return Ok(());
+			}
+		}
+	}
+
+	/// The page as it is now. Call it before [`Page::stabilize`], which adds
+	/// a `<style>`.
+	pub(crate) fn rendered(&self) -> Result<Rendered> {
+		let status = self
+			.tab
+			.evaluate(STATUS_JS, false)
+			.map_err(err)?
+			.value
+			.and_then(|v| v.as_u64())
+			.unwrap_or(0);
+
+		Ok(Rendered {
+			html: self.eval_string(HTML_JS)?,
+			css: self.eval_string(CSS_JS)?,
+			url: self.eval_string("location.href")?,
+			status,
+		})
+	}
+
+	fn eval_string(&self, js: &str) -> Result<String> {
+		self
+			.tab
+			.evaluate(js, false)
+			.map_err(err)?
+			.value
+			.and_then(|v| v.as_str().map(str::to_owned))
+			.ok_or_else(|| Error::Browser("the page could not be read".to_string()))
+	}
+}
+
+/// A page after its JavaScript ran.
+pub(crate) struct Rendered {
+	pub(crate) html: String,
+	/// The CSS not in `html`, as sections of a text snapshot.
+	pub(crate) css: String,
+	/// Where it ended up, after redirects.
+	pub(crate) url: String,
+	/// HTTP status, 0 if unknown.
+	pub(crate) status: u64,
 }
 
 /// An open page.
@@ -421,7 +627,9 @@ impl Page {
 		self.tab.evaluate(js, true).map(|_| ()).map_err(err)
 	}
 
-	fn stabilize(&self) -> Result<()> {
+	/// Stops animations and waits for the fonts, for a screenshot. `css` is
+	/// added to the page too.
+	pub(crate) fn stabilize(&self, css: &str) -> Result<()> {
 		let js = format!(
 			"(async () => {{ \
                const s = document.createElement('style'); \
@@ -429,7 +637,7 @@ impl Page {
                document.head.appendChild(s); \
                if (document.fonts) await document.fonts.ready; \
              }})()",
-			css = STABILIZE_CSS
+			css = format!("{STABILIZE_CSS} {css}")
 		);
 
 		self.eval(&js)

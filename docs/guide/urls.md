@@ -1,0 +1,63 @@
+# Django, React and other apps
+
+When the page is not an `.html` file in your project, start your server and give html-snap the URL:
+
+```sh
+cargo html-snap test --url http://localhost:8000/login/
+```
+
+The page opens in the browser, its JavaScript runs, and the page **as rendered** is compared. It works with any framework, and you write no Rust. Repeat `--url` to check more pages:
+
+```sh
+cargo html-snap test \
+  --url http://localhost:8000/ \
+  --url http://localhost:8000/login/
+```
+
+Accepting and reviewing changes is [the same as with files](/guide/review). Snapshots are saved by path, so the port does not matter: `/login/` is `tests/snapshots/_url/login/`. Paths with a query, capitals or other characters get a short suffix, as in `_url/blog_page_2~<hash>/`.
+
+This needs a [Chromium-based browser](/guide/screenshots#browsers) and the server running, also on CI.
+
+## Django
+
+```sh
+python manage.py runserver
+cargo html-snap test --url http://localhost:8000/login/
+```
+
+Use a database with fixed data, so that the pages are always the same.
+
+## React
+
+Check the built app, as your users get it. With Vite:
+
+```sh
+npm run build && npm run preview
+cargo html-snap test --url http://localhost:4173/
+```
+
+html-snap waits until the page has no request in progress and stops changing for half a second, so data loaded from an API is in the snapshot. Routes with a hash, like `/#/login`, are pages of their own.
+
+## What changes every time
+
+These are replaced by a placeholder, so they never fail the check:
+
+- CSRF tokens and nonces;
+- hashes in file names: `index-BsX3kLmP.js` is `index-[hash].js`;
+- the address of the server.
+
+For anything else, such as dates, use `--ignore` with a CSS selector. The element stays in the snapshot without its content and attributes, and is hidden in the screenshots:
+
+```sh
+cargo html-snap test --url http://localhost:8000/ --ignore time --ignore ".random-banner"
+```
+
+## What is compared
+
+- The HTML after JavaScript ran, on the desktop screen.
+- The CSS from the same server, and the rules added by JavaScript.
+- The HTTP status and redirects. An error page, like a 404, is checked like any other.
+
+JavaScript files are not compared, only what they draw. Content inside a shadow DOM is only in the screenshots.
+
+Each page opens with no cookies, so a page that needs a login shows what a visitor gets.
