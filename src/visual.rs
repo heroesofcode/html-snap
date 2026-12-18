@@ -224,7 +224,7 @@ pub(crate) fn check(
 	}
 
 	if mode == UpdateMode::New {
-		msg.push_str("\nRun `cargo html-snap review` to accept or reject it.");
+		msg.push_str(&crate::review::hint());
 	}
 
 	Err(msg)

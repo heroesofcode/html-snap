@@ -78,6 +78,18 @@ impl Pending {
 	}
 }
 
+/// How to review what was just written, with the command being run. Tests, run
+/// by `cargo test`, have cargo.
+pub(crate) fn hint() -> String {
+	let exe = std::env::current_exe().unwrap_or_default();
+	let command = match exe.file_stem() {
+		Some(name) if name == "html-snap" => "html-snap",
+		_ => "cargo html-snap",
+	};
+
+	format!("\nRun `{command} review` to accept or reject it.")
+}
+
 /// Recursively finds pending screenshots under `root`, skipping `target`, `.git`
 /// and `node_modules`.
 pub fn find_pending(root: &Path) -> Result<Vec<Pending>> {

@@ -4,9 +4,30 @@ html-snap takes snapshots of HTML pages. If a page changes, the check fails and 
 
 ## Install
 
+With Rust:
+
 ```sh
 cargo install html-snap --features cli
 ```
+
+Without Rust, download it from the [latest release](https://github.com/heroesofcode/html-snap/releases/latest):
+
+| System | File |
+|---|---|
+| macOS, Apple silicon | `html-snap-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `html-snap-x86_64-apple-darwin.tar.gz` |
+| Linux, x64 | `html-snap-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM | `html-snap-aarch64-unknown-linux-musl.tar.gz` |
+| Windows | `html-snap-x86_64-pc-windows-msvc.zip` |
+
+On macOS and Linux, for example:
+
+```sh
+curl -fsSL https://github.com/heroesofcode/html-snap/releases/latest/download/html-snap-x86_64-unknown-linux-musl.tar.gz | tar -xz html-snap
+sudo mv html-snap /usr/local/bin
+```
+
+Then run `html-snap` wherever this guide says `cargo html-snap`: `html-snap test`, `html-snap review`.
 
 ## Check your pages
 

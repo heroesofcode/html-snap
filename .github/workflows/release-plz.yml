@@ -71,6 +71,7 @@ jobs:
       pull-requests: read # link the release to its merged PRs
     outputs:
       tagged: ${{ steps.tag.outputs.tagged }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,9 +93,20 @@ jobs:
           latest=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
           if [ -n "$latest" ] && git tag --points-at HEAD | grep -qxF "$latest"; then
             echo "tagged=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$latest" >> "$GITHUB_OUTPUT"
           else
             echo "tagged=false" >> "$GITHUB_OUTPUT"
           fi
+
+  executables:
+    name: Executables
+    needs: release
+    if: needs.release.outputs.tagged == 'true'
+    permissions:
+      contents: write # attach the executables to the release
+    uses: ./.github/workflows/executables.yml # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ needs.release.outputs.tag }}
 
   site:
     name: Site
