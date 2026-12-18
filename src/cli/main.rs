@@ -1,13 +1,16 @@
 //! `cargo html-snap`: check pages against text snapshots (with screenshots to
 //! see what changed), and review pending snapshots.
 
-use std::collections::HashMap;
+mod config;
+mod crawl;
+
 use std::io::BufRead;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use anyhow::Context;
 use anyhow::Result;
 use clap::Parser;
 use clap::Subcommand;
@@ -20,7 +23,13 @@ use html_snap::UrlChecker;
 use html_snap::check_page;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
-use html_snap::url_snapshot_dir;
+
+use crate::config::Config;
+use crate::crawl::Crawl;
+use crate::crawl::Pages;
+
+/// Most pages checked when following links, if not set.
+const MAX_PAGES: usize = 100;
 
 #[derive(Parser)]
 #[command(
@@ -46,17 +55,27 @@ enum Command {
 	/// `mobile.png`) are taken too, and a changed one gets a `.diff.png`, to see
 	/// what changed. They never fail the check. They need a Chromium-based
 	/// browser; without one, only the text snapshots are checked.
+	///
+	/// With a `url` in `html-snap.toml`, at the root, the pages of that site are
+	/// checked instead of files.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
-		/// files). Default: every `.html` file under the root.
+		/// files). Default: the site in `html-snap.toml`, or else every `.html`
+		/// file under the root.
 		paths: Vec<PathBuf>,
 		/// Page served at a URL to check instead of files, as rendered by the
 		/// browser (required). Repeat it for more pages.
 		#[arg(long, value_name = "URL", conflicts_with = "paths")]
 		url: Vec<String>,
+		/// Check every page the links of `--url` lead to, on the same site.
+		#[arg(long, conflicts_with = "paths")]
+		crawl: bool,
+		/// Most pages to check when following links. Default: 100.
+		#[arg(long, value_name = "N", conflicts_with = "paths")]
+		max_pages: Option<usize>,
 		/// CSS selector of elements to leave out of the snapshots of `--url`
 		/// pages, such as dates. Repeat it for more.
-		#[arg(long, value_name = "SELECTOR", requires = "url")]
+		#[arg(long, value_name = "SELECTOR", conflicts_with = "paths")]
 		ignore: Vec<String>,
 		/// Where snapshots are stored, relative to the root.
 		#[arg(long, default_value = "tests/snapshots")]
@@ -103,6 +122,8 @@ fn main() -> Result<ExitCode> {
 		Command::Test {
 			paths,
 			url,
+			crawl,
+			max_pages,
 			ignore,
 			snapshots,
 			accept,
@@ -116,10 +137,24 @@ fn main() -> Result<ExitCode> {
 			};
 
 			let devices = devices(device);
-			let ok = if url.is_empty() {
+			let config = if paths.is_empty() {
+				Config::read(&cli.root)?
+			} else {
+				Config::default()
+			};
+			let ok = if url.is_empty() && config.url.is_none() {
+				if *crawl || max_pages.is_some() || !ignore.is_empty() {
+					anyhow::bail!(
+						"--crawl, --max-pages and --ignore check a site, which needs the address: --url, or `url` in html-snap.toml"
+					);
+				}
+
 				test(&cli.root, paths, snapshots, &devices, mode)?
 			} else {
-				test_urls(&cli.root.join(snapshots), url, ignore, &devices, mode)?
+				let ignore: Vec<_> = config.ignore.iter().chain(ignore).cloned().collect();
+				let pages = site_pages(url, *crawl, *max_pages, config)?;
+
+				test_site(&cli.root.join(snapshots), pages, &ignore, &devices, mode)?
 			};
 
 			if *review && !ok {
@@ -194,41 +229,72 @@ fn test(
 	Ok(failed == 0)
 }
 
-/// Checks the pages served at `urls`; returns whether all of them matched.
-fn test_urls(
-	snapshots: &Path,
+/// The pages to check of a site. `--url` alone is just those pages; with
+/// `--crawl`, or from `html-snap.toml`, it is the whole site.
+fn site_pages(
 	urls: &[String],
+	crawl: bool,
+	max_pages: Option<usize>,
+	config: Config,
+) -> Result<Pages> {
+	let whole = crawl || urls.is_empty();
+	let follow = crawl || (urls.is_empty() && config.crawl.unwrap_or(true));
+
+	if max_pages.is_some() && !follow {
+		anyhow::bail!("--max-pages is for following links: use it with --crawl");
+	}
+
+	let mut urls = urls.to_vec();
+
+	if urls.is_empty() {
+		urls.extend(config.url);
+	}
+
+	if whole && let Some(start) = urls.first().cloned() {
+		for page in &config.pages {
+			let url = url::Url::parse(&start)
+				.and_then(|start| start.join(page))
+				.with_context(|| format!("invalid page {page} of {start}"))?;
+			urls.push(url.into());
+		}
+	}
+
+	Pages::new(
+		&urls,
+		follow.then(|| Crawl {
+			skip: config.skip,
+			max_pages: max_pages.or(config.max_pages).unwrap_or(MAX_PAGES),
+		}),
+	)
+}
+
+/// Checks pages served at a URL; returns whether all of them matched.
+fn test_site(
+	snapshots: &Path,
+	mut pages: Pages,
 	ignore: &[String],
 	devices: &[Device],
 	mode: UpdateMode,
 ) -> Result<bool> {
-	// `/a` and `/a/` save to the same folder: they would overwrite each other.
-	let mut dirs = HashMap::new();
-	let mut pages = Vec::new();
-
-	for url in urls {
-		let dir = url_snapshot_dir(url, snapshots).map_err(anyhow::Error::msg)?;
-
-		match dirs.insert(dir.clone(), url) {
-			None => pages.push(url),
-			Some(other) if other == url => {}
-			Some(other) => anyhow::bail!(
-				"{other} and {url} have the same snapshot, {}: check them apart, with a different --snapshots",
-				dir.display()
-			),
-		}
-	}
-
 	let checker = UrlChecker::new(ignore).map_err(anyhow::Error::msg)?;
-	let mut failed = 0;
+	let (mut passed, mut failed) = (0, 0);
 
-	for url in &pages {
-		if !report(url, &checker.check(url, snapshots, devices, mode)) {
+	while let Some(url) = pages.next() {
+		let check = checker.check(url.as_str(), snapshots, devices, mode);
+		pages.add_links(&url, &check.links, snapshots);
+
+		if report(url.as_str(), &check.page) {
+			passed += 1;
+		} else {
 			failed += 1;
 		}
 	}
 
-	println!("\n{} passed, {failed} failed", pages.len() - failed);
+	println!("\n{passed} passed, {failed} failed");
+
+	for note in pages.notes() {
+		println!("note: {note}");
+	}
 
 	Ok(failed == 0)
 }

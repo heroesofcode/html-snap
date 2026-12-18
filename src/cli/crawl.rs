@@ -1,0 +1,472 @@
+//! The pages of a site to check: the ones asked for and, when crawling, the
+//! ones their links lead to. Links are only opened, nothing is clicked.
+
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Context;
+use anyhow::Result;
+use html_snap::url_snapshot_dir;
+use url::Url;
+
+/// Pages checked of the same route: `/product/1`, `/product/2`, `/product/3`.
+const PER_ROUTE: usize = 3;
+
+/// Links to these are files, not pages.
+const FILE_EXTS: &[&str] = &[
+	"7z", "apk", "avif", "bin", "csv", "css", "dmg", "doc", "docx", "eps", "epub", "exe", "gif",
+	"gz", "ico", "ics", "jpeg", "jpg", "js", "json", "md", "mov", "mp3", "mp4", "msi", "ogg", "pdf",
+	"png", "ppt", "pptx", "rar", "rss", "svg", "tar", "tgz", "txt", "wav", "webm", "webp", "xls",
+	"xlsx", "xml", "zip",
+];
+
+/// Links found to pages of one route.
+#[derive(Default)]
+struct Route {
+	checked: usize,
+	skipped: usize,
+	/// The first one skipped.
+	example: String,
+}
+
+pub(crate) struct Pages {
+	queue: VecDeque<Url>,
+	/// Every page queued, by the folder of its snapshots.
+	seen: HashMap<PathBuf, Url>,
+	routes: BTreeMap<String, Route>,
+	crawl: Option<Crawl>,
+	/// Links left out because of `max_pages`.
+	over_limit: usize,
+}
+
+/// How to follow links.
+pub(crate) struct Crawl {
+	/// Paths not to follow: see [`matches`].
+	pub(crate) skip: Vec<String>,
+	pub(crate) max_pages: usize,
+}
+
+impl Pages {
+	/// Starts with `urls`, which are always checked, and follows their links
+	/// if `crawl` is set.
+	pub(crate) fn new(urls: &[String], crawl: Option<Crawl>) -> Result<Self> {
+		let mut pages = Self {
+			queue: VecDeque::new(),
+			seen: HashMap::new(),
+			routes: BTreeMap::new(),
+			crawl,
+			over_limit: 0,
+		};
+
+		for url in urls {
+			let dir = folder(url)?;
+			let url = Url::parse(url).with_context(|| format!("invalid URL {url}"))?;
+
+			if pages.crawl.is_some()
+				&& let Some(first) = pages.queue.front()
+				&& first.origin() != url.origin()
+			{
+				anyhow::bail!("cannot crawl {first} and {url} together: they are different sites");
+			}
+
+			match pages.seen.get(&dir) {
+				// `/a` and `/a/` save to the same folder: they would overwrite
+				// each other.
+				Some(other) if *other != url => anyhow::bail!(
+					"{other} and {url} have the same snapshot, {}: check them apart, with a different --snapshots",
+					dir.display()
+				),
+				Some(_) => {}
+				None => {
+					pages.seen.insert(dir, url.clone());
+					pages.queue.push_back(url);
+				}
+			}
+		}
+
+		Ok(pages)
+	}
+
+	pub(crate) fn next(&mut self) -> Option<Url> {
+		self.queue.pop_front()
+	}
+
+	/// Queues the links of `page`. Those with a snapshot in `snapshots` go
+	/// first, so the pages chosen of a route stay the same when others appear.
+	pub(crate) fn add_links(&mut self, page: &Url, links: &[String], snapshots: &Path) {
+		let Some(crawl) = &self.crawl else {
+			return;
+		};
+
+		let mut found: Vec<(PathBuf, Url)> = links
+			.iter()
+			.filter_map(|link| page_link(page, link))
+			.filter(|url| !crawl.skip.iter().any(|skip| matches(skip, url.path())))
+			.filter_map(|url| Some((folder(url.as_str()).ok()?, url)))
+			.collect();
+		found.sort_by_key(|(dir, _)| !snapshots.join(dir).join(html_snap::SNAP_FILE).exists());
+
+		for (dir, url) in found {
+			if self.seen.contains_key(&dir) {
+				continue;
+			}
+
+			self.seen.insert(dir, url.clone());
+
+			if let Some(route) = route(&url) {
+				let route = self.routes.entry(route).or_default();
+
+				if route.checked == PER_ROUTE {
+					if route.skipped == 0 {
+						route.example = path_of(&url);
+					}
+
+					route.skipped += 1;
+
+					continue;
+				}
+
+				route.checked += 1;
+			}
+
+			// `seen` also has the links left out.
+			let left_out = self.over_limit + self.routes.values().map(|r| r.skipped).sum::<usize>();
+
+			if self.seen.len() - left_out > crawl.max_pages {
+				self.over_limit += 1;
+			} else {
+				self.queue.push_back(url);
+			}
+		}
+	}
+
+	/// What was left out, to tell the user.
+	pub(crate) fn notes(&self) -> Vec<String> {
+		let mut notes = Vec::new();
+
+		for route in self.routes.values().filter(|r| r.skipped > 0) {
+			notes.push(format!(
+				"{} more like {} not checked: {PER_ROUTE} of the same route are",
+				route.skipped, route.example
+			));
+		}
+
+		if let Some(crawl) = &self.crawl {
+			if self.over_limit > 0 {
+				notes.push(format!(
+					"{} more pages not checked: the limit is {} (--max-pages)",
+					self.over_limit, crawl.max_pages
+				));
+			}
+
+			if self.seen.len() == 1 {
+				notes.push(
+					"no links to other pages found. Pages opened by a button can be listed in `pages`, in html-snap.toml"
+						.to_string(),
+				);
+			}
+		}
+
+		notes
+	}
+}
+
+fn folder(url: &str) -> Result<PathBuf> {
+	url_snapshot_dir(url, Path::new("")).map_err(anyhow::Error::msg)
+}
+
+fn path_of(url: &Url) -> String {
+	url[url::Position::BeforePath..].to_string()
+}
+
+/// `link` as the URL of a page of the same site as `page`, if it is one.
+fn page_link(page: &Url, link: &str) -> Option<Url> {
+	let mut url = Url::parse(link).ok()?;
+
+	if url.origin() != page.origin() {
+		return None;
+	}
+
+	let file = url.path().rsplit('/').next().unwrap_or_default();
+
+	if let Some((_, ext)) = file.rsplit_once('.')
+		&& FILE_EXTS.contains(&ext.to_ascii_lowercase().as_str())
+	{
+		return None;
+	}
+
+	// `#plans` is a place in the page; `#/plans` is a page of a single-page app.
+	let is_route = url
+		.fragment()
+		.is_some_and(|f| f.len() > 1 && (f.starts_with('/') || f.starts_with("!/")));
+
+	if !is_route {
+		url.set_fragment(None);
+	}
+
+	Some(url)
+}
+
+/// Whether `path` is `skip` or is under it. `*` is any one part:
+/// `/product/*/delete`.
+fn matches(skip: &str, path: &str) -> bool {
+	let parts = |path: &str| -> Vec<String> {
+		path
+			.split('/')
+			.filter(|p| !p.is_empty())
+			.map(str::to_string)
+			.collect()
+	};
+	let (skip, path) = (parts(skip), parts(path));
+
+	// `/` is the home page, not the whole site.
+	if skip.is_empty() {
+		return path.is_empty();
+	}
+
+	path.len() >= skip.len() && skip.iter().zip(&path).all(|(s, p)| s == "*" || s == p)
+}
+
+/// The route of a page that is one of many, `None` for a page of its own:
+/// `/product/12/` is `/product/*`, `/blog?page=2` is `/blog?page`.
+fn route(url: &Url) -> Option<String> {
+	let mut many = false;
+	let mut part_of = |part: &str| {
+		if is_id(part) {
+			many = true;
+
+			"*".to_string()
+		} else {
+			part.to_string()
+		}
+	};
+	let mut out: Vec<_> = url
+		.path()
+		.split('/')
+		.filter(|p| !p.is_empty())
+		.map(&mut part_of)
+		.collect();
+
+	if let Some(fragment) = url.fragment() {
+		out.push("#".to_string());
+		out.extend(
+			fragment
+				.split('/')
+				.filter(|p| !p.is_empty())
+				.map(&mut part_of),
+		);
+	}
+
+	let mut keys: Vec<_> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
+	keys.sort();
+	keys.dedup();
+
+	if !keys.is_empty() {
+		many = true;
+	}
+
+	many.then(|| format!("/{}?{}", out.join("/"), keys.join("&")))
+}
+
+/// `12`, `12-blue-shirt`, `blue-shirt-12`, or a UUID or other long hex id.
+fn is_id(part: &str) -> bool {
+	let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+	let hex = part.len() >= 8
+		&& part.bytes().any(|b| b.is_ascii_digit())
+		&& part.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+
+	hex
+		|| number(part)
+		|| part.split('-').next().is_some_and(number)
+		|| part.rsplit('-').next().is_some_and(number)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const SITE: &str = "http://localhost:8000";
+
+	fn crawl(skip: &[&str], max_pages: usize) -> Option<Crawl> {
+		Some(Crawl {
+			skip: skip.iter().map(|s| s.to_string()).collect(),
+			max_pages,
+		})
+	}
+
+	fn urls(paths: &[&str]) -> Vec<String> {
+		paths.iter().map(|p| format!("{SITE}{p}")).collect()
+	}
+
+	/// The pages checked after the home page, whose links are `links`.
+	fn follow(pages: &mut Pages, links: &[&str], snapshots: &Path) -> Vec<String> {
+		let home = pages.next().unwrap();
+		pages.add_links(&home, &urls(links), snapshots);
+
+		std::iter::from_fn(|| pages.next())
+			.map(|url| path_of(&url))
+			.collect()
+	}
+
+	#[test]
+	fn follows_links_to_pages_once() {
+		let mut pages = Pages::new(&urls(&["/"]), crawl(&["/admin", "/x/*/delete"], 100)).unwrap();
+		let found = follow(
+			&mut pages,
+			&[
+				"/about",
+				"/about/",
+				"/about#team",
+				"/#top",
+				"/#/login",
+				"/#/",
+				"/menu.PDF",
+				"/admin/users",
+				"/administrator",
+				"/x/a/delete",
+				"/x/a",
+			],
+			Path::new(""),
+		);
+
+		assert_eq!(found, ["/about", "/#/login", "/administrator", "/x/a"]);
+		assert!(pages.notes().is_empty());
+	}
+
+	#[test]
+	fn stays_on_the_site() {
+		let page = Url::parse(SITE).unwrap();
+
+		for link in [
+			"http://localhost:9000/a",
+			"https://localhost:8000/a",
+			"https://example.com/",
+			"mailto:a@example.com",
+			"javascript:void(0)",
+		] {
+			assert!(page_link(&page, link).is_none(), "{link}");
+		}
+	}
+
+	#[test]
+	fn checks_a_few_pages_of_a_route() {
+		let mut pages = Pages::new(&urls(&["/"]), crawl(&[], 100)).unwrap();
+		let found = follow(
+			&mut pages,
+			&[
+				"/p/1",
+				"/p/2",
+				"/p/3",
+				"/p/4",
+				"/p/5",
+				"/p/new",
+				"/b?page=1",
+				"/b?page=2",
+				"/b?page=3",
+				"/b?page=4",
+				"/b",
+			],
+			Path::new(""),
+		);
+
+		assert_eq!(
+			found,
+			[
+				"/p/1",
+				"/p/2",
+				"/p/3",
+				"/p/new",
+				"/b?page=1",
+				"/b?page=2",
+				"/b?page=3",
+				"/b"
+			]
+		);
+
+		let notes = pages.notes().join("\n");
+		assert!(notes.contains("2 more like /p/4"), "{notes}");
+		assert!(notes.contains("1 more like /b?page=4"), "{notes}");
+	}
+
+	#[test]
+	fn keeps_the_pages_of_a_route_with_a_snapshot() {
+		let dir = tempfile::tempdir().unwrap();
+		let saved = url_snapshot_dir(&format!("{SITE}/p/9"), dir.path()).unwrap();
+		std::fs::create_dir_all(&saved).unwrap();
+		std::fs::write(saved.join(html_snap::SNAP_FILE), "").unwrap();
+
+		let mut pages = Pages::new(&urls(&["/"]), crawl(&[], 100)).unwrap();
+		let found = follow(&mut pages, &["/p/12", "/p/11", "/p/10", "/p/9"], dir.path());
+
+		assert_eq!(found, ["/p/9", "/p/12", "/p/11"]);
+	}
+
+	#[test]
+	fn stops_at_the_limit() {
+		let mut pages = Pages::new(&urls(&["/"]), crawl(&[], 3)).unwrap();
+		let found = follow(
+			&mut pages,
+			&["/p/1", "/p/2", "/p/3", "/p/4", "/a", "/b"],
+			Path::new(""),
+		);
+
+		assert_eq!(found, ["/p/1", "/p/2"]);
+		let notes = pages.notes().join("\n");
+		assert!(notes.contains("the limit is 3"), "{notes}");
+	}
+
+	#[test]
+	fn pages_asked_for_are_always_checked() {
+		let asked = urls(&["/", "/p/1", "/p/2", "/p/3", "/p/4", "/admin"]);
+		let mut pages = Pages::new(&asked, crawl(&["/admin"], 1)).unwrap();
+		assert_eq!(std::iter::from_fn(|| pages.next()).count(), asked.len());
+	}
+
+	#[test]
+	fn without_crawling_no_link_is_followed() {
+		let mut pages = Pages::new(&urls(&["/", "/"]), None).unwrap();
+		assert!(follow(&mut pages, &["/a"], Path::new("")).is_empty());
+		assert!(pages.notes().is_empty());
+	}
+
+	#[test]
+	fn rejects_pages_that_would_overwrite_each_other() {
+		assert!(Pages::new(&urls(&["/a", "/a/"]), None).is_err());
+		assert!(Pages::new(&["http://a/".into(), "http://b/x".into()], crawl(&[], 9)).is_err());
+		assert!(Pages::new(&["localhost:8000".into()], None).is_err());
+	}
+
+	#[test]
+	fn routes() {
+		let route = |path: &str| route(&Url::parse(&format!("{SITE}{path}")).unwrap());
+
+		assert_eq!(route("/p/12/"), route("/p/13"));
+		assert_eq!(route("/p/12-blue-shirt"), route("/p/ball-13"));
+		assert_eq!(
+			route("/u/3f2b8c1e-5a6d-4e7f-8a9b-0c1d2e3f4a5b"),
+			route("/u/9")
+		);
+		assert_eq!(route("/b?a=1&c=2"), route("/b?c=5&a=3"));
+		assert_eq!(route("/#/p/1"), route("/#/p/2"));
+		assert_ne!(route("/p/1"), route("/p/1/edit"));
+		assert_ne!(route("/p/1"), route("/q/1"));
+
+		for own in ["/", "/about", "/decade", "/html5", "/#/login"] {
+			assert_eq!(route(own), None, "{own}");
+		}
+	}
+
+	#[test]
+	fn skip_paths() {
+		assert!(matches("/admin/", "/admin"));
+		assert!(matches("/admin", "/admin/users/"));
+		assert!(!matches("/admin", "/administrator"));
+		assert!(matches("/p/*/delete", "/p/3/delete/"));
+		assert!(!matches("/p/*/delete", "/p/3"));
+		assert!(matches("/", "/"));
+		assert!(!matches("/", "/a"));
+	}
+}
