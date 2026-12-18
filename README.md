@@ -120,7 +120,7 @@ Or in `Cargo.toml`:
 
 ```toml
 [dev-dependencies]
-html-snap = "0.2"
+html-snap = "0.3"
 ```
 
 ### Text snapshot tests: `assert_html_snapshot`
