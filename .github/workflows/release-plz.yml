@@ -31,6 +31,31 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
 
+      # release-plz bumps Cargo.toml; keep the version in the install snippets
+      # (`html-snap = "X.Y"`) in step, in the same release PR.
+      - name: Update the version in the docs
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          branch=$(gh pr list --repo "$REPO" --label release --state open --json headRefName --jq '.[0].headRefName // empty')
+          if [ -z "$branch" ]; then
+            echo "No open release PR."
+            exit 0
+          fi
+          git fetch --quiet origin "$branch"
+          git checkout --quiet -B "$branch" FETCH_HEAD
+          version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\..*"/\1/p' Cargo.toml | head -n 1)
+          sed -i "s/^html-snap = \"[0-9.]*\"/html-snap = \"$version\"/" README.md docs/guide/screenshots.md
+          if git diff --quiet; then
+            echo "Docs already use html-snap $version."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -am "chore: use html-snap $version in the docs"
+          git push --quiet "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:$branch"
+
   release:
     name: Release
     runs-on: ubuntu-latest
