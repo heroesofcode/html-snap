@@ -589,7 +589,8 @@ impl Page {
 					 return 'the element is not a field'; \
 					 el.focus(); own.set.call(el, {value:?}); \
 					 const asked = {value:?}, kept = el.value; \
-					 const refused = el.type === 'range' ? Number(kept) !== Number(asked) \
+					 const number = Object.assign(document.createElement('input'), {{ type: 'number', value: asked }}); \
+					 const refused = el.type === 'range' ? number.value === '' || Number(kept) !== Number(asked) \
 					 : el.type === 'color' ? kept === '#000000' && asked !== kept \
 					 : el.selectedIndex === -1 || (asked !== '' && kept === ''); \
 					 if (refused) return 'the field does not accept this value'; \

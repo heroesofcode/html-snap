@@ -273,6 +273,11 @@ fn fails_if_a_field_does_not_take_the_value() {
 			"{ fill = '#volume', with = '500' }",
 			"does not accept this value",
 		),
+		// Not a number in HTML, though it is the 50 of the range in JavaScript.
+		(
+			"{ fill = '#volume', with = '0x32' }",
+			"does not accept this value",
+		),
 		(
 			"{ fill = '#color', with = 'nope' }",
 			"does not accept this value",
