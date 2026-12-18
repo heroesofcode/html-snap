@@ -35,8 +35,15 @@ const MAC_APPS: &[&str] = &[
 	"Google Chrome for Testing",
 ];
 
+/// Some are found by `headless_chrome` too, but it only gives its first one:
+/// the others are needed here in case that one does not start.
 const LINUX_COMMANDS: &[&str] = &[
 	"google-chrome",
+	"google-chrome-stable",
+	"chromium",
+	"chromium-browser",
+	"microsoft-edge",
+	"microsoft-edge-stable",
 	"brave-browser",
 	"brave-browser-stable",
 	"brave",
@@ -582,6 +589,7 @@ mod tests {
 				"/home/me/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			),
 			(Os::Linux, "/usr/bin/opera"),
+			(Os::Linux, "/usr/bin/microsoft-edge-stable"),
 			(Os::Linux, "/var/lib/flatpak/exports/bin/com.google.Chrome"),
 			(
 				Os::Linux,
@@ -611,7 +619,7 @@ mod tests {
 		for part in [
 			"CHROME: /my/chrome does not exist",
 			"/usr/bin/firefox is not Chromium-based",
-			"PATH: google-chrome, brave-browser",
+			"PATH: google-chrome, google-chrome-stable, chromium",
 			"com.vivaldi.Vivaldi",
 		] {
 			assert!(text.contains(part), "{part}: {text}");
