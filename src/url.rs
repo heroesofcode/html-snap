@@ -20,6 +20,7 @@ use url::Url;
 use crate::Device;
 use crate::PageCheck;
 use crate::Screenshot;
+use crate::Step;
 use crate::UpdateMode;
 use crate::browser::Browser;
 use crate::browser::Page;
@@ -28,6 +29,8 @@ use crate::settings::VisualSettings;
 
 /// Folder of the URL snapshots, so they never mix with those of HTML files.
 pub(crate) const URL_DIR: &str = "_url";
+/// And the folder of the scenarios.
+pub(crate) const SCENARIO_DIR: &str = "_scenario";
 
 /// Form fields and `<meta>` names holding a CSRF token: Django, Rails, Laravel,
 /// Spring, ASP.NET, Flask.
@@ -88,6 +91,29 @@ pub struct UrlCheck {
 	pub links: Vec<String>,
 }
 
+impl UrlCheck {
+	fn failed(msg: String) -> Self {
+		Self {
+			page: PageCheck {
+				text: Err(msg),
+				screenshots: Vec::new(),
+				browser_error: None,
+			},
+			links: Vec::new(),
+		}
+	}
+}
+
+/// A page served at a URL, after some steps: the error of a form, an open menu.
+#[derive(Debug, Clone)]
+pub struct Scenario {
+	/// Names the folder of its snapshots.
+	pub name: String,
+	/// The page it starts at.
+	pub url: String,
+	pub steps: Vec<Step>,
+}
+
 impl UrlChecker {
 	/// Starts the browser, which is required here. `ignore` has CSS selectors
 	/// of the elements left out of the snapshots: dates, random content.
@@ -135,6 +161,43 @@ impl UrlChecker {
 		devices: &[Device],
 		mode: UpdateMode,
 	) -> UrlCheck {
+		match parse(url) {
+			Ok(parsed) => {
+				let dir = snapshots.join(subdir(&parsed));
+
+				self.check_steps(&parsed, &[], &dir, devices, mode)
+			}
+			Err(msg) => UrlCheck::failed(msg),
+		}
+	}
+
+	/// Checks the page a scenario ends at, as [`UrlChecker::check`] does, in
+	/// [`scenario_snapshot_dir`]. Fails if a step cannot be done. For each device
+	/// the scenario starts over, without the cookies of the last time.
+	pub fn check_scenario(
+		&self,
+		scenario: &Scenario,
+		snapshots: &Path,
+		devices: &[Device],
+		mode: UpdateMode,
+	) -> PageCheck {
+		let dir = scenario_snapshot_dir(&scenario.name, snapshots);
+
+		match parse(&scenario.url) {
+			Ok(url) => self.check_steps(&url, &scenario.steps, &dir, devices, mode),
+			Err(msg) => UrlCheck::failed(msg),
+		}
+		.page
+	}
+
+	fn check_steps(
+		&self,
+		url: &Url,
+		steps: &[Step],
+		dir: &Path,
+		devices: &[Device],
+		mode: UpdateMode,
+	) -> UrlCheck {
 		let mut check = PageCheck {
 			text: Ok(()),
 			screenshots: Vec::new(),
@@ -142,50 +205,68 @@ impl UrlChecker {
 		};
 
 		// The text is always the desktop page, whatever the screenshots are of.
-		let opened = parse(url).and_then(|parsed| {
-			let browser = self.browser()?;
-			let page = browser
-				.open_url(parsed.as_str(), Device::Desktop)
-				.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
+		let opened = self.browser().and_then(|browser| {
+			let page = open(&browser, url, steps, Device::Desktop)?;
 			let rendered = page
 				.rendered()
 				.map_err(|e| format!("html-snap: could not read {url}: {e}"))?;
 
-			Ok((parsed, browser, page, rendered))
+			Ok((browser, page, rendered))
 		});
-		let (parsed, browser, desktop, rendered) = match opened {
+		let (browser, desktop, rendered) = match opened {
 			Ok(opened) => opened,
-			Err(msg) => {
-				check.text = Err(msg);
-
-				return UrlCheck {
-					page: check,
-					links: Vec::new(),
-				};
-			}
+			Err(msg) => return UrlCheck::failed(msg),
 		};
 
-		let dir = snapshots.join(subdir(&parsed));
-		let (text, links) = snapshot(&parsed, &rendered, &self.selectors);
-		let was_pending = crate::html::is_pending(&dir);
-		check.text = crate::html::check_text(&dir, &text, mode);
+		let (text, links) = snapshot(url, &rendered, &self.selectors);
+		// Nothing is saved until every device is done: a step that cannot be done
+		// in one, such as a button hidden on mobile, is a failure. Each
+		// screenshot is taken as soon as its page is ready.
+		let changed = mode == UpdateMode::Always || !crate::html::is_saved(dir, &text);
+		let mut shots = Vec::new();
+
+		if changed && devices.contains(&Device::Desktop) {
+			shots.push((Device::Desktop, self.screenshot(&desktop)));
+		}
+
+		drop(desktop);
+
+		for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
+			if steps.is_empty() {
+				if changed {
+					let page = browser.open_url(url.as_str(), device);
+					shots.push((device, page.and_then(|page| self.screenshot(&page))));
+				}
+
+				continue;
+			}
+
+			match open(&browser, url, steps, device) {
+				Ok(page) if changed => shots.push((device, self.screenshot(&page))),
+				Ok(_) => {}
+				Err(msg) => {
+					// The desktop text matches again: what was pending is stale.
+					if crate::html::is_saved(dir, &text) {
+						let was_pending = crate::html::is_pending(dir);
+						let _ = crate::html::check_text(dir, &text, mode);
+						crate::page::remove_stale(dir, was_pending, mode);
+					}
+
+					return UrlCheck::failed(format!("{msg} (on {})", device.name()));
+				}
+			}
+		}
+
+		let was_pending = crate::html::is_pending(dir);
+		check.text = crate::html::check_text(dir, &text, mode);
 
 		if check.text.is_ok() && mode != UpdateMode::Always {
-			crate::page::remove_stale(&dir, was_pending, mode);
+			crate::page::remove_stale(dir, was_pending, mode);
 
 			return UrlCheck { page: check, links };
 		}
 
-		let mut desktop = Some(desktop);
-
-		for &device in devices {
-			let page = match device {
-				Device::Desktop => desktop.take().map(Ok),
-				Device::Mobile => None,
-			};
-			let png = page
-				.unwrap_or_else(|| browser.open_url(parsed.as_str(), device))
-				.and_then(|page| self.screenshot(&page));
+		for (device, png) in shots {
 			let screenshot = Screenshot::new(png, mode, |png| {
 				crate::visual::check(
 					&dir.join(device.name()),
@@ -223,6 +304,24 @@ impl UrlChecker {
 /// different pages have different folders on every system.
 pub fn url_snapshot_dir(url: &str, snapshots: &Path) -> Result<PathBuf, String> {
 	Ok(snapshots.join(subdir(&parse(url)?)))
+}
+
+/// Opens the page at `url` and does `steps` in it.
+fn open(browser: &Browser, url: &Url, steps: &[Step], device: Device) -> Result<Page, String> {
+	let page = browser
+		.open_url(url.as_str(), device)
+		.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
+	page
+		.run(steps)
+		.map_err(|e| format!("html-snap: {url}: {e}"))?;
+
+	Ok(page)
+}
+
+/// Folder holding the snapshots of the scenario `name`: `login-error` is
+/// `<snapshots>/_scenario/login-error`.
+pub fn scenario_snapshot_dir(name: &str, snapshots: &Path) -> PathBuf {
+	snapshots.join(SCENARIO_DIR).join(folder_name(name))
 }
 
 fn parse(url: &str) -> Result<Url, String> {

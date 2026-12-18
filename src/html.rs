@@ -92,6 +92,11 @@ pub(crate) fn is_pending(dir: &Path) -> bool {
 	pending_path(&dir.join(SNAP_FILE)).exists()
 }
 
+/// Whether `text` is the text snapshot stored in `dir`.
+pub(crate) fn is_saved(dir: &Path, text: &str) -> bool {
+	read_snap(&dir.join(SNAP_FILE)).is_some_and(|old| old == text)
+}
+
 /// Compares a page's text snapshot with `page.snap` in `dir`.
 pub(crate) fn check_text(dir: &Path, new: &str, mode: UpdateMode) -> Result<(), String> {
 	let path = dir.join(SNAP_FILE);
