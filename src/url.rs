@@ -244,7 +244,16 @@ impl UrlChecker {
 			match open(&browser, url, steps, device) {
 				Ok(page) if changed => shots.push((device, self.screenshot(&page))),
 				Ok(_) => {}
-				Err(msg) => return UrlCheck::failed(format!("{msg} (on {})", device.name())),
+				Err(msg) => {
+					// The desktop text matches again: what was pending is stale.
+					if crate::html::is_saved(dir, &text) {
+						let was_pending = crate::html::is_pending(dir);
+						let _ = crate::html::check_text(dir, &text, mode);
+						crate::page::remove_stale(dir, was_pending, mode);
+					}
+
+					return UrlCheck::failed(format!("{msg} (on {})", device.name()));
+				}
 			}
 		}
 

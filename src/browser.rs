@@ -527,12 +527,7 @@ impl Page {
 			.and_then(|v| v.as_u64())
 			.unwrap_or(0);
 
-		let url = self.eval_string("location.href")?;
-
-		// A link or a form led to a server that does not answer.
-		if url.starts_with("chrome-error:") {
-			return Err(Error::Browser("the next page did not open".to_string()));
-		}
+		let url = self.location()?;
 
 		Ok(Rendered {
 			html: self.eval_string(HTML_JS)?,
@@ -542,12 +537,25 @@ impl Page {
 		})
 	}
 
+	/// The address of the page. Fails on the browser's own error page: a link
+	/// or a form led to a server that does not answer.
+	fn location(&self) -> Result<String> {
+		let url = self.eval_string("location.href")?;
+
+		if url.starts_with("chrome-error:") {
+			return Err(Error::Browser("the next page did not open".to_string()));
+		}
+
+		Ok(url)
+	}
+
 	/// Does the steps of a scenario, waiting for the page after each one.
 	pub(crate) fn run(&self, steps: &[Step]) -> Result<()> {
 		for (i, step) in steps.iter().enumerate() {
 			self
 				.step(step)
 				.and_then(|()| self.settle())
+				.and_then(|()| self.location())
 				.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
 		}
 

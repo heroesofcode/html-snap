@@ -35,6 +35,7 @@ fn site() -> String {
 				 #menu.open { left: 900px } #item { width: 10px; height: 10px; padding: 0 } \
 				 @media (max-width: 600px) { #wide { display: none } }</style>\
 				 <button id=open onclick=\"menu.className = 'open'\">Open</button>\
+				 <button id=away onclick=\"if (innerWidth < 600) location = 'http://127.0.0.1:1/'\">Away</button>\
 				 <button id=wide onclick=\"out.textContent = 'Wide'\">Wide</button><p id=out></p>\
 				 <div id=menu><button id=item onclick=\"out.textContent = 'Chosen'\"></button></div>"
 			}
@@ -200,7 +201,36 @@ fn fails_if_a_step_cannot_be_done_on_mobile() {
 	let (ok, text) = run(root, &["--accept", "--scenario", "wide", "-d", "desktop"]);
 	assert!(ok, "{text}");
 
-	// Also when the snapshot, which is of the desktop, did not change.
+	// Also when the snapshot, which is of the desktop, did not change. What was
+	// pending from a change since reverted is removed.
+	let dir = html_snap::scenario_snapshot_dir("wide", &root.join("tests/snapshots"));
+	let pending = ["page.snap.new", "desktop.png.new"].map(|name| dir.join(name));
+	pending
+		.iter()
+		.for_each(|p| std::fs::write(p, "old").unwrap());
 	let (ok, text) = run(root, &["--scenario", "wide"]);
 	assert!(!ok && text.contains("(on mobile)"), "{text}");
+	assert!(pending.iter().all(|p| !p.exists()));
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn fails_if_the_next_page_does_not_open_on_mobile() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		format!(
+			"url = '{}'\n[[scenario]]\nname = 'away'\npage = '/menu'\nsteps = [{{ click = '#away' }}]\n",
+			site()
+		),
+	)
+	.unwrap();
+
+	let (ok, text) = run(root, &["--accept", "--scenario", "away"]);
+	assert!(
+		!ok && text.contains("the next page did not open") && text.contains("(on mobile)"),
+		"{text}"
+	);
+	assert!(!root.join("tests/snapshots").exists());
 }
