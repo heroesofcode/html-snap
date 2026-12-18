@@ -12,9 +12,6 @@ Accept or reject them:
 
 ```sh
 cargo html-snap review     # one by one, showing what changed
-cargo html-snap accept     # accept all
-cargo html-snap reject     # reject all
-cargo html-snap pending    # list them
 ```
 
 To accept everything in one go, run `cargo html-snap test --accept`, or run the Rust tests with `HTML_SNAP_UPDATE=always`.

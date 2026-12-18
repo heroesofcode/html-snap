@@ -22,14 +22,14 @@ Each page is compared with `tests/snapshots/<page>/page.snap`. The snapshot hold
 +  --brown: #7a4630;
 ```
 
-## In Rust tests: `assert_html_snapshot`
+## In Rust tests
 
 ```rust
-use html_snap::assert_html_snapshot;
+use html_snap::assert_snapshot;
 
 #[test]
 fn home() {
-    assert_html_snapshot("site/index.html");
+    assert_snapshot("site/index.html");
 }
 ```
 

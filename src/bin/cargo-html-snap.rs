@@ -1,5 +1,5 @@
 //! `cargo html-snap`: check pages against text snapshots (with screenshots to
-//! see what changed), export screenshots, and review pending snapshots.
+//! see what changed), and review pending snapshots.
 
 use std::io::BufRead;
 use std::io::Write;
@@ -17,7 +17,6 @@ use html_snap::UpdateMode;
 use html_snap::check_page;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
-use html_snap::screenshot;
 
 #[derive(Parser)]
 #[command(
@@ -60,27 +59,8 @@ enum Command {
 		#[arg(long, short, value_enum)]
 		device: Vec<DeviceArg>,
 	},
-	/// Save a full-page screenshot of HTML pages, to put in a README or send to
-	/// someone. Nothing is compared. Needs a Chromium-based browser.
-	Png {
-		/// HTML files to screenshot.
-		#[arg(required = true)]
-		paths: Vec<PathBuf>,
-		/// Devices to render on. Default: desktop and mobile.
-		#[arg(long, short, value_enum)]
-		device: Vec<DeviceArg>,
-		/// Folder to save the screenshots in, as `<page>-<device>.png`.
-		#[arg(long, short, default_value = ".")]
-		out: PathBuf,
-	},
-	/// List pending snapshots.
-	Pending,
 	/// Show each pending snapshot and accept, reject or skip it.
 	Review,
-	/// Accept all pending snapshots.
-	Accept,
-	/// Reject all pending snapshots.
-	Reject,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -133,13 +113,14 @@ fn main() -> Result<ExitCode> {
 
 			ok
 		}
-		Command::Png { paths, device, out } => {
-			png(&cli.root, paths, device, out)?;
+		Command::Review => {
+			let pending = find_pending(&cli.root)?;
 
-			true
-		}
-		command => {
-			manage_pending(&cli.root, command)?;
+			if pending.is_empty() {
+				println!("No pending snapshots.");
+			} else {
+				review(&pending)?;
+			}
 
 			true
 		}
@@ -216,27 +197,6 @@ fn test(
 	Ok(failed == 0)
 }
 
-/// Saves `<out>/<page>-<device>.png` for every page and device.
-fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Result<()> {
-	let devices = self::devices(devices);
-
-	std::fs::create_dir_all(out)?;
-
-	for page in paths {
-		let stem = page.file_stem().unwrap_or_default().to_string_lossy();
-
-		for &device in &devices {
-			let bytes = screenshot(root.join(page), device)?;
-
-			let file = out.join(format!("{stem}-{}.png", device.name()));
-			std::fs::write(&file, bytes)?;
-			println!("saved {}", file.display());
-		}
-	}
-
-	Ok(())
-}
-
 /// The chosen devices, or desktop and mobile if none was.
 fn devices(devices: &[DeviceArg]) -> Vec<Device> {
 	if devices.is_empty() {
@@ -287,41 +247,6 @@ fn walk_html(root: &Path, dir: &Path, snapshots: &Path, out: &mut Vec<PathBuf>) 
 		} else if path.extension().is_some_and(|e| e == "html") {
 			out.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
 		}
-	}
-
-	Ok(())
-}
-
-/// `pending`, `review`, `accept` and `reject`.
-fn manage_pending(root: &Path, command: &Command) -> Result<()> {
-	let pending = find_pending(root)?;
-
-	if pending.is_empty() {
-		println!("No pending snapshots.");
-
-		return Ok(());
-	}
-
-	match command {
-		Command::Test { .. } | Command::Png { .. } => {}
-		Command::Pending => {
-			for p in &pending {
-				println!("{}", p.pending.display());
-			}
-		}
-		Command::Accept => {
-			for p in &pending {
-				p.accept()?;
-				println!("accepted {}", p.snapshot.display());
-			}
-		}
-		Command::Reject => {
-			for p in &pending {
-				p.reject()?;
-				println!("rejected {}", p.pending.display());
-			}
-		}
-		Command::Review => review(&pending)?,
 	}
 
 	Ok(())

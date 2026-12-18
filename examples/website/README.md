@@ -9,24 +9,19 @@ examples/website/
 │   ├── index.html
 │   └── style.css
 └── tests/
-    ├── home.rs         # the snapshot tests
+    ├── home.rs         # the snapshot test
     └── snapshots/site/index.html/
-        ├── page.snap   # text snapshot, for `cargo html-snap test`
+        ├── page.snap   # text snapshot
         ├── desktop.png
         └── mobile.png
 ```
 
 ```rust
-use html_snap::{assert_page_snapshot, Device};
+use html_snap::assert_snapshot;
 
 #[test]
-fn home_desktop() {
-    assert_page_snapshot("site/index.html", Device::Desktop);
-}
-
-#[test]
-fn home_mobile() {
-    assert_page_snapshot("site/index.html", Device::Mobile);
+fn home() {
+    assert_snapshot("site/index.html");
 }
 ```
 
@@ -37,14 +32,8 @@ cd examples/website
 cargo test
 ```
 
-Both tests pass. Now change something in `site/style.css`, for example `--brown: #6b3e26;` to `--brown: #7a4630;`, and run `cargo test` again: both tests fail, and next to each screenshot you get `*.png.new` (the new one) and `*.diff.png` (what changed, in red).
+The test passes. Now change something in `site/style.css`, for example `--brown: #6b3e26;` to `--brown: #7a4630;`, and run `cargo test` again: the test fails, and `desktop.diff.png` and `mobile.diff.png` show what changed, in red.
 
-The same check without the Rust tests and without a browser, against `tests/snapshots/site/index.html/page.snap`:
+Then run `cargo html-snap review` to accept or reject the change.
 
-```sh
-cargo html-snap test
-```
-
-Undo the change and run `cargo html-snap reject`, or keep it and run `cargo html-snap accept`.
-
-The stored screenshots were taken on macOS. On another system, fonts render differently, so run `HTML_SNAP_UPDATE=always cargo test` once to take your own.
+`cargo html-snap test` does the same check without the Rust test.

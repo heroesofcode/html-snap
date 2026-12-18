@@ -37,47 +37,6 @@ fn shared_browser() -> crate::Result<Arc<Browser>> {
 	Ok(browser)
 }
 
-/// Renders an HTML file in headless Chrome on `device`, takes a screenshot of
-/// the whole page and compares it with the one stored in `snapshots/` next to
-/// the test file, in a folder named after the HTML path: `site/index.html` on
-/// mobile is `snapshots/site/index.html/mobile.png`.
-///
-/// Fails if anything on screen changed: text, color, font, spacing, size.
-///
-/// `html_path` is relative to the crate root (where `Cargo.toml` is).
-///
-/// ```no_run
-/// use html_snap::{assert_page_snapshot, Device};
-///
-/// #[test]
-/// fn home() {
-///     assert_page_snapshot("site/index.html", Device::Desktop);
-///     assert_page_snapshot("site/index.html", Device::Mobile);
-/// }
-/// ```
-#[track_caller]
-pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
-	let caller = std::panic::Location::caller();
-	let manifest = manifest_dir();
-
-	let file = manifest.join(html_path.as_ref());
-	let file = file.canonicalize().unwrap_or(file);
-	let manifest = manifest.canonicalize().unwrap_or(manifest);
-	let dir = snapshot_dir_for(&manifest, caller.file()).join(snapshot_subdir(&manifest, &file));
-	let name = device.name();
-
-	let png = match render(&file, device) {
-		Ok(png) => png,
-		Err(e) => panic!("html-snap: could not render {}: {e}", file.display()),
-	};
-
-	let mode = UpdateMode::from_env();
-
-	if let Err(msg) = crate::visual::check(&dir.join(name), &png, &VisualSettings::default(), mode) {
-		panic!("{msg}");
-	}
-}
-
 /// Checks an HTML file against its text snapshot, `page.snap`, in `snapshots/`
 /// next to the test file, as `cargo html-snap test` does. `site/index.html` is
 /// `snapshots/site/index.html/page.snap`.
@@ -94,15 +53,15 @@ pub fn assert_page_snapshot(html_path: impl AsRef<Path>, device: Device) {
 /// `html_path` is relative to the crate root (where `Cargo.toml` is).
 ///
 /// ```no_run
-/// use html_snap::assert_html_snapshot;
+/// use html_snap::assert_snapshot;
 ///
 /// #[test]
 /// fn home() {
-///     assert_html_snapshot("site/index.html");
+///     assert_snapshot("site/index.html");
 /// }
 /// ```
 #[track_caller]
-pub fn assert_html_snapshot(html_path: impl AsRef<Path>) {
+pub fn assert_snapshot(html_path: impl AsRef<Path>) {
 	let caller = std::panic::Location::caller();
 	let manifest = manifest_dir();
 	let manifest = manifest.canonicalize().unwrap_or(manifest);
@@ -183,12 +142,12 @@ pub enum Screenshot {
 /// Checks a page against its text snapshot and, when the page is new or
 /// changed (or `mode` is [`UpdateMode::Always`]), takes its screenshots on
 /// `devices` and compares them with `desktop.png` and `mobile.png` next to
-/// `page.snap`, to see what changed. Used by [`assert_html_snapshot`] and
+/// `page.snap`, to see what changed. Used by [`assert_snapshot`] and
 /// `cargo html-snap test`.
 ///
 /// A page that did not change opens no browser. Pending screenshots of a change
 /// since reverted are removed then, so a stale one is not accepted; others
-/// pending (skipped in a review, or from [`assert_page_snapshot`]) are kept.
+/// pending (skipped in a review) are kept.
 ///
 /// `html_path` is relative to `root`.
 pub fn check_page(
@@ -212,7 +171,7 @@ pub fn check_page(
 	if check.text.is_ok() && mode != UpdateMode::Always {
 		// A `.png.new` is never written with `No` (on CI), so with a reverted
 		// change it is stale in any mode. A `.diff.png` is written with `No`
-		// too, maybe by an `assert_page_snapshot` failing in this run: it is
+		// too, maybe by a `check_page_screenshot` failing in this run: it is
 		// only removed outside CI, where every failing screenshot writes its
 		// `.png.new` as well. CI starts from a clean checkout anyway.
 		if text_was_pending {
@@ -296,8 +255,7 @@ fn manifest_dir() -> PathBuf {
 }
 
 /// Full-page screenshot (PNG bytes) of an HTML file on `device`, with no
-/// comparison: to put in a README or send to someone. Used by
-/// `cargo html-snap png`.
+/// comparison: to put in a README or send to someone.
 pub fn screenshot(html_path: impl AsRef<Path>, device: Device) -> crate::Result<Vec<u8>> {
 	render(html_path.as_ref(), device)
 }
@@ -305,12 +263,10 @@ pub fn screenshot(html_path: impl AsRef<Path>, device: Device) -> crate::Result<
 /// Compares a screenshot of a page (PNG bytes, from [`screenshot`]) with
 /// `<snapshots>/<page>/<device>.png`, the folder that also holds the page's
 /// text snapshot: `site/index.html` on mobile is
-/// `<snapshots>/site/index.html/mobile.png`. Used by
-/// `cargo html-snap test --screenshots`.
+/// `<snapshots>/site/index.html/mobile.png`.
 ///
 /// `html_path` is relative to `root`. Returns the failure message if the
-/// screenshot is new or changed; what is written depends on `mode`, as for
-/// [`assert_page_snapshot`].
+/// screenshot is new or changed; what is written depends on `mode`.
 pub fn check_page_screenshot(
 	root: &Path,
 	html_path: &Path,
@@ -484,7 +440,7 @@ mod tests {
 
 	#[test]
 	fn other_pending_screenshots_are_kept() {
-		// Skipped in a review, or from `assert_page_snapshot`: no `page.snap.new`.
+		// Skipped in a review, or from `check_page_screenshot`: no `page.snap.new`.
 		let (root, dir) = project("<p>a</p>");
 		let root = root.path();
 		check(root, UpdateMode::Always);
@@ -502,7 +458,7 @@ mod tests {
 		check(root, UpdateMode::Always);
 		touch(&dir, &["mobile.diff.png"]);
 
-		// On CI it may be from an `assert_page_snapshot` failing in the same run.
+		// On CI it may be from a `check_page_screenshot` failing in the same run.
 		assert!(check(root, UpdateMode::No).passed());
 		assert!(exists(&dir, "mobile.diff.png"));
 
@@ -520,7 +476,7 @@ mod tests {
 		touch(&dir, &["desktop.png.new", "desktop.diff.png"]);
 
 		// `page.snap.new` goes, and the `.png.new` taken with it; the
-		// `.diff.png` may be from an `assert_page_snapshot` in the same run.
+		// `.diff.png` may be from a `check_page_screenshot` in the same run.
 		std::fs::write(root.join("index.html"), "<p>a</p>").unwrap();
 		assert!(check(root, UpdateMode::No).passed());
 		assert!(!exists(&dir, "page.snap.new"));
