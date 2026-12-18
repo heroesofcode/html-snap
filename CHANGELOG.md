@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here.
 
+## [0.5.0](https://github.com/heroesofcode/html-snap/compare/v0.4.0...v0.5.0) - 2026-12-18
+
+### Features
+
+- install with pip ([#40](https://github.com/heroesofcode/html-snap/pull/40))
+- check a page after a click or a form ([#41](https://github.com/heroesofcode/html-snap/pull/41))
+- install with npm ([#39](https://github.com/heroesofcode/html-snap/pull/39))
+- add the html-snap command and executables in each release ([#38](https://github.com/heroesofcode/html-snap/pull/38))
+- check a whole site by following its links ([#32](https://github.com/heroesofcode/html-snap/pull/32))
+- check pages served at a URL, as rendered by the browser ([#30](https://github.com/heroesofcode/html-snap/pull/30))
+
 ## [0.4.0](https://github.com/heroesofcode/html-snap/compare/v0.3.0...v0.4.0) - 2026-12-18
 
 ### Features
