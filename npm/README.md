@@ -19,7 +19,7 @@ npm login
 node npm/publish.mjs
 ```
 
-Then, on npmjs.com, in the settings of each of the 6 packages, add a trusted publisher: GitHub Actions, repository `heroesofcode/html-snap`, workflow `release-plz.yml`.
+Then, on npmjs.com, in the settings of each of the 6 packages, add a trusted publisher: GitHub Actions, repository `heroesofcode/html-snap`, workflow `release-plz.yml`. In "Allowed actions", also allow `npm publish`: by default only `npm stage publish` is, which waits for someone to approve each version.
 
 Last, let the workflow publish the next versions:
 
