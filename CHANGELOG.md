@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here.
 
+## [0.2.0](https://github.com/heroesofcode/html-snap/compare/v0.1.0...v0.2.0) - 2026-12-18
+
+### Documentation
+
+- remove the development section from the README ([#19](https://github.com/heroesofcode/html-snap/pull/19))
+
+### Features
+
+- show reference, failure and difference side by side in the diff image ([#18](https://github.com/heroesofcode/html-snap/pull/18))
+
 ## [0.1.0](https://github.com/heroesofcode/html-snap/releases/tag/v0.1.0) - 2026-12-17
 
 ### Bug Fixes
