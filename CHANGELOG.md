@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.0](https://github.com/heroesofcode/html-snap/compare/v0.3.0...v0.4.0) - 2026-12-18
+
+### Features
+
+- [**breaking**] check pages and take screenshots with a single command ([#29](https://github.com/heroesofcode/html-snap/pull/29))
+- find the default or any Chromium-based browser for screenshots ([#27](https://github.com/heroesofcode/html-snap/pull/27))
+
 ## [0.3.0](https://github.com/heroesofcode/html-snap/compare/v0.2.0...v0.3.0) - 2026-12-18
 
 ### Features
