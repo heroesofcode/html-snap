@@ -103,7 +103,7 @@ jobs:
     needs: release
     if: needs.release.outputs.tagged == 'true'
     permissions:
-      contents: write # attach the executables to the release
+      contents: write
     uses: ./.github/workflows/executables.yml # zizmor: ignore[self-repository]
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -111,12 +111,11 @@ jobs:
   npm-publish:
     name: Publish on npm
     needs: [release, executables]
-    # Set once the packages exist on npm: see npm/README.md.
     if: needs.release.outputs.tagged == 'true' && vars.PUBLISH_NPM == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: read # check out the code
-      id-token: write # publish with no token, as a trusted publisher
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
