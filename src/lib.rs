@@ -1,32 +1,25 @@
 //! # html-snap
 //!
-//! Visual snapshot tests for HTML pages: give the path of an HTML file and a
-//! device, and the test fails if anything on screen changed.
+//! Snapshot tests for HTML pages: give the path of an HTML file, and the test
+//! fails if the page changed.
 //!
 //! ```no_run
-//! use html_snap::{assert_page_snapshot, Device};
+//! use html_snap::assert_snapshot;
 //!
 //! #[test]
-//! fn home_desktop() {
-//!     assert_page_snapshot("site/index.html", Device::Desktop);
-//! }
-//!
-//! #[test]
-//! fn home_mobile() {
-//!     assert_page_snapshot("site/index.html", Device::Mobile);
+//! fn home() {
+//!     assert_snapshot("site/index.html");
 //! }
 //! ```
 //!
-//! The page is rendered in headless Chrome and a screenshot of the whole page is
-//! compared pixel by pixel with the one stored in `snapshots/`. A new or changed
-//! screenshot is written next to it as `.png.new` (with a `.diff.png` showing
-//! the old and new screenshots and the changed pixels side by side) and the test fails. Review them with
-//! `cargo html-snap review`, or accept everything by running the tests with
-//! `HTML_SNAP_UPDATE=always`.
+//! The page's markup, text, CSS and JavaScript are compared with the text
+//! snapshot stored in `snapshots/`, the same on every system. When the page is
+//! new or changed, screenshots on desktop and mobile are taken too, with a
+//! `.diff.png` showing what changed on screen. Without a Chromium-based browser,
+//! only the text snapshot is checked.
 //!
-//! To test the page's markup, text, CSS and JavaScript instead, the same on
-//! every system, use [`assert_html_snapshot`]: it fails only when the text
-//! snapshot changes, and takes screenshots then to see what changed.
+//! Review the changes with `cargo html-snap review`, or accept everything by
+//! running the tests with `HTML_SNAP_UPDATE=always`.
 
 mod browser;
 mod error;
@@ -48,8 +41,7 @@ pub use html::html_snapshot;
 pub use html::snapshot_dir;
 pub use page::PageCheck;
 pub use page::Screenshot;
-pub use page::assert_html_snapshot;
-pub use page::assert_page_snapshot;
+pub use page::assert_snapshot;
 pub use page::check_page;
 pub use page::check_page_screenshot;
 pub use page::screenshot;

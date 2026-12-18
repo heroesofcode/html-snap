@@ -4,7 +4,7 @@ layout: home
 hero:
   name: html-snap
   text: Snapshot tests for HTML pages
-  tagline: If the page changes, the test fails. Text snapshots for any project, with screenshots of what changed, and desktop and mobile screenshot tests in Rust.
+  tagline: If the page changes, the test fails. One command checks every page and takes desktop and mobile screenshots of what changed.
   image:
     src: /logo.svg
     alt: html-snap
@@ -23,7 +23,7 @@ features:
     link: /guide/text-snapshots
   - icon: 📸
     title: Desktop and mobile screenshots
-    details: The page opens in headless Chrome and the whole page is compared pixel by pixel, at 1280x800 and as a phone at 390x844.
+    details: Taken by the same command when a page is new or changed, at 1280x800 and as a phone at 390x844.
     link: /guide/screenshots
   - icon: 🔍
     title: Review changes
@@ -36,7 +36,7 @@ features:
 ---
 
 <div class="see-what-broke">
-  <p class="eyebrow">When a screenshot test fails</p>
+  <p class="eyebrow">When a page changes</p>
   <h2 class="title">See what broke, <span class="accent">at a glance</span></h2>
   <p class="lead">
     No more opening three files and comparing them by eye. html-snap writes one image with the
