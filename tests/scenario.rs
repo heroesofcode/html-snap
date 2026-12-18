@@ -41,7 +41,8 @@ fn site() -> String {
 			}
 			"/fields" => {
 				"<select id=role><option value=a>A</option></select><input id=age type=number>\
-				 <input id=terms type=checkbox><textarea id=note></textarea><input id=color type=color>"
+				 <input id=terms type=checkbox><textarea id=note></textarea><input id=color type=color>\
+				 <input id=time type=time><input id=at type=datetime-local><input id=volume type=range>"
 			}
 			"/mobile-away" => {
 				"<meta name=viewport content='width=device-width'><p>Here</p>\
@@ -268,15 +269,26 @@ fn fails_if_a_field_does_not_take_the_value() {
 			"{ fill = '#age', with = 'ten' }",
 			"does not accept this value",
 		),
+		(
+			"{ fill = '#volume', with = '500' }",
+			"does not accept this value",
+		),
+		(
+			"{ fill = '#color', with = 'nope' }",
+			"does not accept this value",
+		),
 		("{ fill = '#terms', with = 'on' }", "use click to choose it"),
 	] {
 		let (ok, text) = fill(step);
 		assert!(!ok && text.contains(problem), "{step}: {text}");
 	}
 
-	// Changed by the field only in form.
-	let (ok, text) =
-		fill(r##"{ fill = "#note", with = "a\r\nb" }, { fill = "#color", with = "#FF0000" }"##);
+	// Kept by the field in another form.
+	let (ok, text) = fill(
+		r##"{ fill = "#note", with = "a\r\nb" }, { fill = "#color", with = "#FF0000" },
+		{ fill = "#time", with = "10:30:00" }, { fill = "#at", with = "2026-01-02T10:30:00" },
+		{ fill = "#volume", with = "70" }"##,
+	);
 	assert!(ok, "{text}");
 }
 

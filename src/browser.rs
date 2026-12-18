@@ -578,15 +578,21 @@ impl Page {
 			Step::Fill { value, .. } => {
 				// Through the setter of the element's class: React replaces the
 				// one of the element, and would miss the change.
+				// A field may keep the value in another form, such as a time without
+				// its seconds. One it refuses is dropped, or replaced in a range or
+				// a color.
 				let problem = self.eval_string(&format!(
 					"(() => {{ const el = document.querySelector({selector:?}); \
 					 const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); \
 					 if (['checkbox', 'radio'].includes(el.type)) return 'use click to choose it'; \
 					 if (!own?.set || ['button', 'submit', 'reset', 'image', 'file'].includes(el.type)) \
 					 return 'the element is not a field'; \
-					 const plain = s => String(s).replace(/\\r\\n?/g, '\\n').toLowerCase(); \
 					 el.focus(); own.set.call(el, {value:?}); \
-					 if (plain(el.value) !== plain({value:?})) return 'the field does not accept this value'; \
+					 const asked = {value:?}, kept = el.value; \
+					 const refused = el.type === 'range' ? Number(kept) !== Number(asked) \
+					 : el.type === 'color' ? kept === '#000000' && asked !== kept \
+					 : el.selectedIndex === -1 || (asked !== '' && kept === ''); \
+					 if (refused) return 'the field does not accept this value'; \
 					 for (const type of ['input', 'change']) \
 					 el.dispatchEvent(new Event(type, {{ bubbles: true }})); \
 					 return ''; }})()"
