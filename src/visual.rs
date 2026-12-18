@@ -26,6 +26,36 @@ pub(crate) struct VisualDiff {
 	/// only one image in orange, and the area outside both transparent.
 	pub diff_image: RgbaImage,
 	pub size_mismatch: bool,
+	/// Smallest rectangle holding every differing pixel; `None` if there are none.
+	pub bounds: Option<Bounds>,
+}
+
+/// A rectangle on the comparison canvas, corners included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bounds {
+	pub x0: u32,
+	pub y0: u32,
+	pub x1: u32,
+	pub y1: u32,
+}
+
+impl Bounds {
+	fn include(bounds: &mut Option<Self>, x: u32, y: u32) {
+		*bounds = Some(match *bounds {
+			None => Self {
+				x0: x,
+				y0: y,
+				x1: x,
+				y1: y,
+			},
+			Some(b) => Self {
+				x0: b.x0.min(x),
+				y0: b.y0.min(y),
+				x1: b.x1.max(x),
+				y1: b.y1.max(y),
+			},
+		});
+	}
 }
 
 impl VisualDiff {
@@ -60,6 +90,7 @@ pub(crate) fn compare_images(
 	let h = old.height().max(new.height());
 	let mut diff = RgbaImage::new(w, h);
 	let mut count = 0;
+	let mut bounds = None;
 
 	for y in 0..h {
 		for x in 0..w {
@@ -81,6 +112,7 @@ pub(crate) fn compare_images(
 
 			if pixel == CHANGED || pixel == OUT_OF_BOUNDS {
 				count += 1;
+				Bounds::include(&mut bounds, x, y);
 			}
 
 			diff.put_pixel(x, y, pixel);
@@ -93,6 +125,7 @@ pub(crate) fn compare_images(
 		diff_pixels: count,
 		diff_image: diff,
 		size_mismatch: old.dimensions() != new.dimensions(),
+		bounds,
 	}
 }
 
@@ -164,12 +197,26 @@ pub(crate) fn check(
 		),
 	};
 
+	if let Some(b) = diff.as_ref().and_then(|d| d.bounds) {
+		msg.push_str(&format!(
+			"\nChanged region: x {}..{}, y {}..{} ({}x{} px)",
+			b.x0,
+			b.x1,
+			b.y0,
+			b.y1,
+			b.x1 - b.x0 + 1,
+			b.y1 - b.y0 + 1,
+		));
+	}
+
 	if mode == UpdateMode::New {
 		write_png(&pending, png).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
 
-		if let Some(img) = diff.as_ref().map(|d| &d.diff_image) {
-			img.save(&diff_path).map_err(|e| e.to_string())?;
+		if let (Some(old), Some(diff)) = (&old, &diff) {
+			crate::panel::render(old, &new, diff)
+				.save(&diff_path)
+				.map_err(|e| e.to_string())?;
 			msg.push_str(&format!("\nDiff image: {}", diff_path.display()));
 		}
 
@@ -231,6 +278,7 @@ mod tests {
 		let a = solid(4, 4, [10, 20, 30, 255]);
 		let d = compare_images(&a, &a, 0);
 		assert_eq!(d.diff_pixels, 0);
+		assert_eq!(d.bounds, None);
 		assert!(d.passes(&VisualSettings::default()));
 	}
 
@@ -242,6 +290,15 @@ mod tests {
 		b.put_pixel(1, 0, Rgba([200, 100, 100, 255])); // outside
 		let d = compare_images(&a, &b, 8);
 		assert_eq!(d.diff_pixels, 1);
+		assert_eq!(
+			d.bounds,
+			Some(Bounds {
+				x0: 1,
+				y0: 0,
+				x1: 1,
+				y1: 0
+			})
+		);
 		assert!(!d.passes(&VisualSettings::default()));
 
 		let lenient = VisualSettings {
@@ -301,8 +358,10 @@ mod tests {
 		.unwrap_err();
 		assert!(err.contains("4x4 -> 6x4"), "{err}");
 
+		// Reference, failure and difference side by side, each 6 wide.
 		let diff = image::open(dir.path().join("mod__resized.diff.png")).unwrap();
-		assert_eq!((diff.width(), diff.height()), (6, 4));
+		assert_eq!((diff.width(), diff.height()), (3 * 6 + 4 * 8, 30 + 4 + 8));
+		assert!(err.contains("Changed region: x 4..5, y 0..3"), "{err}");
 	}
 
 	#[test]

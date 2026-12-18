@@ -20,7 +20,7 @@
 //! The page is rendered in headless Chrome and a screenshot of the whole page is
 //! compared pixel by pixel with the one stored in `snapshots/`. A new or changed
 //! screenshot is written next to it as `.png.new` (with a `.diff.png` showing
-//! the changed pixels in red) and the test fails. Review them with
+//! the old and new screenshots and the changed pixels side by side) and the test fails. Review them with
 //! `cargo html-snap review`, or accept everything by running the tests with
 //! `HTML_SNAP_UPDATE=always`.
 
@@ -28,6 +28,7 @@ mod browser;
 mod error;
 mod html;
 mod page;
+mod panel;
 pub mod review;
 mod settings;
 mod visual;

@@ -25,7 +25,7 @@ pub struct Pending {
 }
 
 impl Pending {
-	/// The `.diff.png` written next to the snapshot, changed pixels in red.
+	/// The `.diff.png` written next to the snapshot: old, new and changed pixels side by side.
 	pub fn diff_image(&self) -> Option<PathBuf> {
 		let s = self.snapshot.to_str()?;
 		let base = s.strip_suffix(&format!(".{PNG_EXT}"))?;
