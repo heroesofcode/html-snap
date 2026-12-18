@@ -10,7 +10,6 @@ Snapshot tests for HTML pages, written in Rust 🦀. If the page changes, the te
 - [Install](#install)
 - [Check pages: `cargo html-snap test`](#check-pages-cargo-html-snap-test)
 - [Take screenshots: `cargo html-snap png`](#take-screenshots-cargo-html-snap-png)
-- [Screenshot tests from the CLI: `cargo html-snap test --screenshots`](#screenshot-tests-from-the-cli-cargo-html-snap-test---screenshots)
 - [Screenshot tests in Rust: `assert_page_snapshot`](#screenshot-tests-in-rust-assert_page_snapshot)
 - [Review changes](#review-changes) · [see what broke](#see-what-broke)
 - [CI](#ci)
@@ -22,11 +21,11 @@ There are two kinds of snapshots:
 
 | | Text snapshot | Screenshot |
 |---|---|---|
-| Run with | `cargo html-snap test` | `cargo test` with `assert_page_snapshot`; or `cargo html-snap test --screenshots`, to see what changed without failing |
+| Run with | `cargo html-snap test` | `cargo html-snap test`, when a page is new or changed; or `cargo test` with `assert_page_snapshot` |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
 | Needs a browser | no | yes (Chrome or Chromium) |
-| Needs Rust test code | no, works for any project | no with `--screenshots`; yes with `assert_page_snapshot` |
+| Needs Rust test code | no, works for any project | no with `cargo html-snap test`; yes with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
 
@@ -75,10 +74,30 @@ Each page is compared with `tests/snapshots/<page>/page.snap`. The snapshot hold
 |---|---|
 | `--accept` | Save new and changed snapshots and pass |
 | `--review` | Review new and changed snapshots right after |
+| `-d`, `--device <desktop\|mobile>` | Devices to take screenshots on. Default: both |
 | `--snapshots <dir>` | Where snapshots are stored. Default: `tests/snapshots` |
 | `--root <dir>` | Project root. Default: the current folder |
 
 `target`, `node_modules` and hidden folders are skipped. Remote stylesheets and scripts, and images, are not included.
+
+### Screenshots of what changed
+
+When a page is new or changed, `cargo html-snap test` also takes its screenshots, `desktop.png` and `mobile.png`, next to `page.snap`. When the page changed, they are compared with the stored ones and the [diff image](#see-what-broke) shows what changed on screen:
+
+```
+FAIL  site/index.html
+html-snap: snapshot mismatch: tests/snapshots/site/index.html/page.snap
+...
+html-snap: visual snapshot mismatch: tests/snapshots/site/index.html/desktop.png
+6060 pixels differ (0.289%, allowed 0.000%)
+Changed region: x 473..806, y 387..438 (334x52 px)
+Diff image: tests/snapshots/site/index.html/desktop.diff.png
+```
+
+- Only `page.snap` decides whether the check passes. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
+- A page that did not change does not open the browser.
+- Screenshots need Chrome or Chromium. Without it, a warning is shown and only the text snapshots are checked.
+- `--accept` saves the screenshots of every page.
 
 ## Take screenshots: `cargo html-snap png`
 
@@ -88,36 +107,6 @@ cargo html-snap png site/index.html -d mobile -o docs/
 ```
 
 This only saves the images, to put in a README or send to someone. Nothing is compared. It needs Chrome or Chromium.
-
-## Screenshot tests from the CLI: `cargo html-snap test --screenshots`
-
-No Rust test code needed, so it works in any project:
-
-```sh
-cargo html-snap test --screenshots              # text snapshot, desktop.png and mobile.png
-cargo html-snap test --screenshots -d mobile    # text snapshot and mobile.png
-```
-
-Each page is checked as in `cargo html-snap test`, and a screenshot of the whole page on each device is compared pixel by pixel with `tests/snapshots/<page>/desktop.png` and `mobile.png`, next to `page.snap`. Without `--screenshots`, no browser is used.
-
-The screenshots are there to see what changed, not to decide: only `page.snap` fails the check. A changed screenshot is reported as `diff`, with its [diff image](#see-what-broke), and the check still passes if the text snapshot matches. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
-
-```
-ok    site/index.html
-diff  site/index.html (desktop)
-html-snap: visual snapshot mismatch: tests/snapshots/site/index.html/desktop.png
-...
-Diff image: tests/snapshots/site/index.html/desktop.diff.png
-
-1 passed, 0 failed, 1 screenshots changed (they do not fail)
-```
-
-| Option | |
-|---|---|
-| `--screenshots` | Also compare screenshots, to see what changed. They do not fail the check. Needs Chrome or Chromium |
-| `-d`, `--device <desktop\|mobile>` | Devices to compare. Default: both |
-
-The other options of `cargo html-snap test` work the same.
 
 ## Screenshot tests in Rust: `assert_page_snapshot`
 
@@ -186,7 +175,7 @@ To accept everything in one go, run `cargo html-snap test --accept`, or run the 
 
 ### See what broke
 
-When a screenshot check fails, open `desktop.diff.png` or `mobile.diff.png` to see what changed:
+When a page changes, open `desktop.diff.png` or `mobile.diff.png` to see what changed:
 
 ![Reference, failure and difference side by side: the "See plans" button became "See all our plans" and pushed "How it works" to the right](https://raw.githubusercontent.com/heroesofcode/html-snap/main/docs/public/diff-example.png)
 
@@ -216,25 +205,22 @@ If the page got taller or shorter, each title shows its screenshot's size, and t
   run: cargo html-snap test
 ```
 
-When `CI` is set, no snapshot is written: the check only fails. With `--screenshots`, a changed screenshot still writes its `.diff.png`, so you can see what changed: upload it as an artifact.
+When `CI` is set, no snapshot is written: the check only fails. The diff images of the pages that changed are still written, so you can see what changed: upload them as an artifact.
 
 ```yaml
-- name: Check HTML snapshots
-  run: cargo html-snap test --screenshots
-
 - name: Upload diff images
-  if: always()
+  if: failure()
   uses: actions/upload-artifact@v4
   with:
     name: html-snap-diffs
     path: tests/snapshots/**/*.diff.png
 ```
 
-Screenshots do not fail the check, so a `desktop.png` taken on macOS can be checked on Linux: only `page.snap` decides. The diff images are most useful when the stored screenshots are taken on the same kind of machine as CI. `ubuntu-latest` on GitHub Actions comes with Chrome.
+`ubuntu-latest` on GitHub Actions comes with Chrome. The diff images are clearest when the stored screenshots are taken on the same kind of machine as CI.
 
 ## Requirements
 
-Chrome or Chromium is needed for `assert_page_snapshot`, `cargo html-snap test --screenshots` and `cargo html-snap png`. `cargo html-snap test` without `--screenshots` does not need it.
+Chrome or Chromium is needed for `assert_page_snapshot` and `cargo html-snap png`. `cargo html-snap test` uses it for the screenshots of what changed, and without it checks only the text snapshots.
 
 If Chrome is not found, set `CHROME` to its binary:
 

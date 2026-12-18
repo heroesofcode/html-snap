@@ -6,11 +6,11 @@ html-snap takes snapshots of HTML pages. If a page changes, the check fails and 
 
 | | Text snapshot | Screenshot |
 |---|---|---|
-| Run with | `cargo html-snap test` | `cargo test` with `assert_page_snapshot`; or `cargo html-snap test --screenshots`, to see what changed without failing |
+| Run with | `cargo html-snap test` | `cargo html-snap test`, when a page is new or changed; or `cargo test` with `assert_page_snapshot` |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
 | Needs a browser | no | yes (Chrome or Chromium) |
-| Needs Rust test code | no, works for any project | no with `--screenshots`; yes with `assert_page_snapshot` |
+| Needs Rust test code | no, works for any project | no with `cargo html-snap test`; yes with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
 
@@ -37,7 +37,7 @@ cargo html-snap test
 
 ## Requirements
 
-Chrome or Chromium is needed for screenshots (`assert_page_snapshot`, `cargo html-snap test --screenshots` and `cargo html-snap png`). Text snapshots (`cargo html-snap test`) do not need it.
+Chrome or Chromium is needed for screenshots (`assert_page_snapshot` and `cargo html-snap png`). `cargo html-snap test` uses it for the screenshots of what changed, and without it checks only the text snapshots.
 
 If Chrome is not found, set `CHROME` to its binary:
 

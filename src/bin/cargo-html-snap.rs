@@ -1,5 +1,5 @@
-//! `cargo html-snap`: check pages against text snapshots (and, optionally,
-//! screenshots), export screenshots, and review pending snapshots.
+//! `cargo html-snap`: check pages against text snapshots (with screenshots to
+//! see what changed), export screenshots, and review pending snapshots.
 
 use std::io::BufRead;
 use std::io::Write;
@@ -36,13 +36,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-	/// Check HTML pages against their text snapshots (`page.snap`), no browser
-	/// and no test code needed. Fails if any page is new or changed.
+	/// Check HTML pages against their text snapshots (`page.snap`), no test
+	/// code needed. Fails if any page is new or changed.
 	///
-	/// With `--screenshots`, also compares a screenshot of each page with
-	/// `desktop.png` and `mobile.png`, to see what changed: a changed screenshot
-	/// is reported, with a `.diff.png`, but does not fail. That needs Chrome or
-	/// Chromium.
+	/// When a page is new or changed, its screenshots (`desktop.png`,
+	/// `mobile.png`) are taken too, and a changed one gets a `.diff.png`, to see
+	/// what changed. They never fail the check. They need Chrome or Chromium;
+	/// without it, only the text snapshots are checked.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: every `.html` file under the root.
@@ -56,13 +56,8 @@ enum Command {
 		/// Review the new and changed snapshots afterwards.
 		#[arg(long)]
 		review: bool,
-		/// Also compare screenshots of each page (`desktop.png`, `mobile.png`),
-		/// to see what changed. They do not fail the check: `page.snap` does.
-		/// Needs Chrome or Chromium.
-		#[arg(long)]
-		screenshots: bool,
-		/// Devices for `--screenshots`. Default: desktop and mobile.
-		#[arg(long, short, value_enum, requires = "screenshots")]
+		/// Devices to take screenshots on. Default: desktop and mobile.
+		#[arg(long, short, value_enum)]
 		device: Vec<DeviceArg>,
 	},
 	/// Save a full-page screenshot of HTML pages, to put in a README or send to
@@ -118,7 +113,6 @@ fn main() -> Result<ExitCode> {
 			snapshots,
 			accept,
 			review,
-			screenshots,
 			device,
 		} => {
 			let mode = if *accept {
@@ -127,16 +121,9 @@ fn main() -> Result<ExitCode> {
 				UpdateMode::from_env()
 			};
 
-			let devices = if *screenshots {
-				devices(device)
-			} else {
-				Vec::new()
-			};
+			let ok = test(&cli.root, paths, snapshots, &devices(device), mode)?;
 
-			let ok = test(&cli.root, paths, snapshots, &devices, mode)?;
-
-			// Changed screenshots do not fail, but are pending too.
-			if *review {
+			if *review && !ok {
 				let pending = find_pending(&cli.root)?;
 
 				if !pending.is_empty() {
@@ -164,10 +151,11 @@ fn main() -> Result<ExitCode> {
 	})
 }
 
-/// Checks every page against its text snapshot, and compares its screenshot on
-/// each of `devices`; returns whether every text snapshot matched. Screenshots
-/// are only there to see what changed: a changed one is reported, not failed,
-/// since they depend on the system and its fonts.
+/// Checks every page against its text snapshot; returns whether all of them
+/// matched. Only `page.snap` decides: the screenshots are there to see what
+/// changed, since they depend on the system and its fonts. They are taken when
+/// the text snapshot is new or changed, or with `--accept`, so a page that did
+/// not change never opens the browser.
 fn test(
 	root: &Path,
 	paths: &[PathBuf],
@@ -182,10 +170,15 @@ fn test(
 		anyhow::bail!("no .html files found");
 	}
 
-	let (mut passed, mut failed, mut changed) = (0, 0, 0);
+	let (mut passed, mut failed) = (0, 0);
+	// Turned off at the first screenshot that cannot be taken (Chrome not
+	// found): the check goes on with the text snapshots.
+	let mut browser = true;
 
 	for page in &pages {
-		match check_html_snapshot(root, page, &snapshots, mode) {
+		let text = check_html_snapshot(root, page, &snapshots, mode);
+
+		match &text {
 			Ok(()) => {
 				passed += 1;
 				println!("ok    {}", page.display());
@@ -196,26 +189,28 @@ fn test(
 			}
 		}
 
-		for &device in devices {
-			let png = screenshot(root.join(page), device).map_err(chrome_hint)?;
+		if !browser || (text.is_ok() && mode != UpdateMode::Always) {
+			continue;
+		}
 
-			match check_page_screenshot(root, page, &snapshots, device, &png, mode) {
-				Ok(()) => println!("ok    {} ({})", page.display(), device.name()),
-				Err(msg) => {
-					changed += 1;
-					println!("diff  {} ({})\n{msg}\n", page.display(), device.name());
+		for &device in devices {
+			let png = match screenshot(root.join(page), device) {
+				Ok(png) => png,
+				Err(e) => {
+					eprintln!("warning: screenshots skipped: {}\n", chrome_hint(e));
+					browser = false;
+
+					break;
 				}
+			};
+
+			if let Err(msg) = check_page_screenshot(root, page, &snapshots, device, &png, mode) {
+				println!("{msg}\n");
 			}
 		}
 	}
 
-	print!("\n{passed} passed, {failed} failed");
-
-	if !devices.is_empty() {
-		print!(", {changed} screenshots changed (they do not fail)");
-	}
-
-	println!();
+	println!("\n{passed} passed, {failed} failed");
 
 	Ok(failed == 0)
 }

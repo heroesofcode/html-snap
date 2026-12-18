@@ -1,34 +1,6 @@
 # Screenshots
 
-## Screenshot tests from the CLI
-
-No Rust test code needed, so it works in any project:
-
-```sh
-cargo html-snap test --screenshots              # text snapshot, desktop.png and mobile.png
-cargo html-snap test --screenshots -d mobile    # text snapshot and mobile.png
-```
-
-Each page is checked as in `cargo html-snap test`, and a screenshot of the whole page on each device is compared pixel by pixel with `tests/snapshots/<page>/desktop.png` and `mobile.png`, next to `page.snap`. Without `--screenshots`, no browser is used.
-
-The screenshots are there to see what changed, not to decide: only `page.snap` fails the check. A changed screenshot is reported as `diff`, with its [diff image](/guide/review#see-what-broke), and the check still passes if the text snapshot matches. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
-
-```
-ok    site/index.html
-diff  site/index.html (desktop)
-html-snap: visual snapshot mismatch: tests/snapshots/site/index.html/desktop.png
-...
-Diff image: tests/snapshots/site/index.html/desktop.diff.png
-
-1 passed, 0 failed, 1 screenshots changed (they do not fail)
-```
-
-| Option | |
-|---|---|
-| `--screenshots` | Also compare screenshots, to see what changed. They do not fail the check. Needs Chrome or Chromium |
-| `-d`, `--device <desktop\|mobile>` | Devices to compare. Default: both |
-
-The other options of `cargo html-snap test` work the same.
+`cargo html-snap test` takes screenshots of the pages that are new or changed, to see what changed: see [Screenshots of what changed](/guide/text-snapshots#screenshots-of-what-changed). To make the screenshots the test itself, use `assert_page_snapshot`.
 
 ## Screenshot tests in Rust
 
