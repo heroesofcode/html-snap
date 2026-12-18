@@ -33,13 +33,13 @@ ignore = ["time"]
 |---|---|
 | `url` | Where the site is. With it, `cargo html-snap test` checks the site instead of `.html` files |
 | `pages` | Pages to check that no link leads to: an error page, or one opened by a button |
-| `skip` | Links not to follow, with everything under them. `*` is any one part of the path |
+| `skip` | Links not to follow, with everything under them. `*` is any one part of the path. Write routes with a hash in full: `/#/logout` |
 | `ignore` | Elements to leave out of the snapshots, [as `--ignore`](#what-changes-every-time) |
 | `max-pages` | Most pages to check. Default: 100 |
 | `crawl` | `false` to check only `url` and `pages` |
 
 - Only links to the same site are followed. Nothing is clicked and no form is sent, but opening a link can have an effect on some sites: use a test database, and `skip`.
-- Of pages that differ by a number, an id or a query, like `/product/1` and `/product/2`, 3 are checked. The ones with a snapshot come first. What was left out is shown at the end.
+- Of pages that differ by a number, an id or a query, like `/product/1` and `/product/2`, 3 are checked. The ones with a snapshot always are, before any new page. What was left out is shown at the end.
 - If the server is at another address, on CI for example, use `--crawl --url <address>`: the rest of the file still applies.
 
 ## Django
