@@ -137,6 +137,23 @@ jobs:
           node npm/build.mjs files
           node npm/publish.mjs
 
+  pypi-publish:
+    name: Publish on PyPI
+    needs: [release, executables]
+    if: needs.release.outputs.tagged == 'true' && vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
+
   site:
     name: Site
     needs: release

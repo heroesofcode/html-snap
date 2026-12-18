@@ -45,8 +45,9 @@ ignore = ["time"]
 ## Django
 
 ```sh
+pip install html-snap
 python manage.py runserver
-cargo html-snap test --url http://localhost:8000/login/
+html-snap test --url http://localhost:8000/login/
 ```
 
 Use a database with fixed data, so that the pages are always the same.

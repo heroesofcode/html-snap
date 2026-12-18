@@ -17,6 +17,13 @@ npm install -D html-snap
 npx html-snap test
 ```
 
+With Python:
+
+```sh
+pip install html-snap
+html-snap test
+```
+
 Or download it from the [latest release](https://github.com/heroesofcode/html-snap/releases/latest):
 
 | System | File |

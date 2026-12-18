@@ -3,6 +3,9 @@
 # npm packages made by npm/build.mjs
 /npm/dist
 
+# Python wheels made by pip/build.py
+/pip/dist
+
 # html-snap pending snapshots
 *.snap.new
 *.png.new
