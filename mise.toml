@@ -35,7 +35,7 @@ run = "cargo test --all-features -- --ignored"
 
 # Any system: the pixels are not compared.
 [tasks.test-screenshot]
-run = "cargo test --all-features --test screenshot --test url --test crawl -- --ignored"
+run = "cargo test --all-features --test screenshot --test url --test crawl --test scenario -- --ignored"
 
 [tasks.snap]
 run = "cargo run -q --features cli --bin cargo-html-snap -- test"

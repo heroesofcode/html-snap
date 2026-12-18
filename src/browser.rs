@@ -96,6 +96,8 @@ const RESTORE_SCROLLERS_JS: &str = r#"(() => {
 
 /// How long a page served at a URL may take to load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an element of a scenario may take to appear.
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a loaded page may take to stop changing.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A page with no request and no change for this long is ready.
@@ -141,6 +143,47 @@ const STATUS_JS: &str = "performance.getEntriesByType('navigation')[0]?.response
 const STABILIZE_CSS: &str = "*, *::before, *::after { \
     animation: none !important; transition: none !important; caret-color: transparent !important; } \
     * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }";
+
+/// Something done in a page before its snapshot. `selector` is a CSS selector:
+/// the first element that matches is used, once it is visible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+	/// Writes `value` in a field, or chooses it in a `<select>`.
+	Fill {
+		selector: String,
+		value: String,
+	},
+	Click {
+		selector: String,
+	},
+	/// Waits for the element to appear.
+	WaitFor {
+		selector: String,
+	},
+}
+
+impl Step {
+	fn selector(&self) -> &str {
+		match self {
+			Self::Fill { selector, .. } | Self::Click { selector } | Self::WaitFor { selector } => {
+				selector
+			}
+		}
+	}
+}
+
+impl std::fmt::Display for Step {
+	/// Without the value, which may be a password.
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let name = match self {
+			Self::Fill { .. } => "fill",
+			Self::Click { .. } => "click",
+			Self::WaitFor { .. } => "wait-for",
+		};
+
+		write!(f, "{name} {}", self.selector())
+	}
+}
 
 /// The screen a page is rendered on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +342,7 @@ impl Browser {
 	pub(crate) fn open_on(&self, url: &str, device: Device) -> Result<Page> {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
+			requests: Arc::default(),
 		};
 		page.emulate(device)?;
 		page.load(url)?;
@@ -313,6 +357,7 @@ impl Browser {
 		let context = self.inner.new_context().map_err(err)?;
 		let page = Page {
 			tab: context.new_tab().map_err(err)?,
+			requests: Arc::default(),
 		};
 		page.emulate(device)?;
 		page.load_rendered(url)?;
@@ -369,8 +414,7 @@ impl Page {
 		let tab = &self.tab;
 		tab.set_default_timeout(LOAD_TIMEOUT);
 
-		let requests = Arc::new(Mutex::new(HashSet::new()));
-		let seen = Arc::clone(&requests);
+		let seen = Arc::clone(&self.requests);
 		tab
 			.add_event_listener(Arc::new(move |event: &Event| {
 				let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -409,6 +453,12 @@ impl Page {
 
 		tab.navigate_to(url).map_err(err)?;
 
+		self.settle()
+	}
+
+	/// Waits until the page has no request in progress and its HTML stops
+	/// changing, after loading it or doing something in it.
+	fn settle(&self) -> Result<()> {
 		let start = Instant::now();
 		let mut loaded = None;
 		let mut last = String::new();
@@ -425,7 +475,8 @@ impl Page {
 				))
 				.unwrap_or_default();
 			let complete = state.starts_with("complete ");
-			let busy = !requests
+			let busy = !self
+				.requests
 				.lock()
 				.unwrap_or_else(|e| e.into_inner())
 				.is_empty();
@@ -455,7 +506,8 @@ impl Page {
 
 			if loaded.get_or_insert_with(Instant::now).elapsed() > SETTLE_TIMEOUT {
 				eprintln!(
-					"html-snap: {url} was still changing {}s after it loaded: the snapshot may differ every time",
+					"html-snap: {} was still changing after {}s: the snapshot may differ every time",
+					self.tab.get_url(),
 					SETTLE_TIMEOUT.as_secs()
 				);
 
@@ -475,12 +527,97 @@ impl Page {
 			.and_then(|v| v.as_u64())
 			.unwrap_or(0);
 
+		let url = self.eval_string("location.href")?;
+
+		// A link or a form led to a server that does not answer.
+		if url.starts_with("chrome-error:") {
+			return Err(Error::Browser("the next page did not open".to_string()));
+		}
+
 		Ok(Rendered {
 			html: self.eval_string(HTML_JS)?,
 			css: self.eval_string(CSS_JS)?,
-			url: self.eval_string("location.href")?,
+			url,
 			status,
 		})
+	}
+
+	/// Does the steps of a scenario, waiting for the page after each one.
+	pub(crate) fn run(&self, steps: &[Step]) -> Result<()> {
+		for (i, step) in steps.iter().enumerate() {
+			self
+				.step(step)
+				.and_then(|()| self.settle())
+				.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
+		}
+
+		Ok(())
+	}
+
+	fn step(&self, step: &Step) -> Result<()> {
+		let selector = step.selector();
+		self.wait_visible(selector)?;
+
+		match step {
+			Step::WaitFor { .. } => Ok(()),
+			Step::Click { .. } => {
+				let element = self.tab.find_element(selector).map_err(err)?;
+				element.click().map_err(err)?;
+
+				Ok(())
+			}
+			Step::Fill { value, .. } => {
+				// Through the setter of the element's class: React replaces the
+				// one of the element, and would miss the change.
+				let filled = self.eval_string(&format!(
+					"(() => {{ const el = document.querySelector({selector:?}); \
+					 const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); \
+					 if (!own?.set) return 'no'; \
+					 el.focus(); own.set.call(el, {value:?}); \
+					 for (const type of ['input', 'change']) \
+					 el.dispatchEvent(new Event(type, {{ bubbles: true }})); \
+					 return 'yes'; }})()"
+				))?;
+
+				if filled == "yes" {
+					Ok(())
+				} else {
+					Err(Error::Browser("the element is not a field".to_string()))
+				}
+			}
+		}
+	}
+
+	/// Waits for the first element matching `selector` to be on screen or below.
+	fn wait_visible(&self, selector: &str) -> Result<()> {
+		let start = Instant::now();
+		let js = format!(
+			"(() => {{ let el; \
+			 try {{ el = document.querySelector({selector:?}); }} catch {{ return 'invalid'; }} \
+			 if (!el) return 'missing'; \
+			 const shown = el.getClientRects().length && getComputedStyle(el).visibility === 'visible'; \
+			 return shown ? 'shown' : 'hidden'; }})()"
+		);
+
+		loop {
+			// Fails while the page is going to another one.
+			let state = self.eval_string(&js).unwrap_or_default();
+			let problem = match state.as_str() {
+				"shown" => return Ok(()),
+				"invalid" => return Err(Error::Browser("invalid CSS selector".to_string())),
+				"hidden" => "the element is hidden",
+				_ => "no such element",
+			};
+
+			if start.elapsed() > STEP_TIMEOUT {
+				return Err(Error::Browser(format!(
+					"{problem}, after {}s",
+					STEP_TIMEOUT.as_secs()
+				)));
+			}
+
+			std::thread::sleep(Duration::from_millis(50));
+		}
 	}
 
 	fn eval_string(&self, js: &str) -> Result<String> {
@@ -508,6 +645,8 @@ pub(crate) struct Rendered {
 /// An open page.
 pub(crate) struct Page {
 	tab: Arc<Tab>,
+	/// Requests in progress, for pages served at a URL.
+	requests: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Drop for Page {

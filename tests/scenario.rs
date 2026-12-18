@@ -1,0 +1,142 @@
+//! Runs the scenarios of a small site with `html-snap test`. Needs a
+//! Chromium-based browser and the `cli` feature. Run with `mise test-screenshot`.
+#![cfg(feature = "cli")]
+
+mod server;
+
+use std::path::Path;
+use std::process::Command;
+
+/// A form answered by the server, and one drawn by JavaScript the way React
+/// does it: it only knows what `input` events told it.
+fn site() -> String {
+	server::serve(|path| {
+		let body = match path {
+			"/" => "<a href='/login'>Login</a>",
+			"/login" => {
+				"<form action='/login'><input id=user name=user><select id=role name=role>\
+				 <option value=a>A</option><option value=b>B</option></select><button>Go</button></form>"
+			}
+			"/login?user=ana&role=b" => "<p class=error>Wrong password</p>",
+			"/app" => {
+				"<input id=name><button id=save>Save</button><p class=error hidden>Name is required</p>\
+				 <p class=done hidden></p><script>\
+				 let name = ''; const $ = s => document.querySelector(s);\
+				 $('#name').addEventListener('input', e => name = e.target.value);\
+				 $('#save').onclick = async () => {\
+				 if (!name) { $('.error').hidden = false; return; }\
+				 await fetch('/api'); $('.done').textContent = 'Saved ' + name; $('.done').hidden = false; };\
+				 </script>"
+			}
+			"/api" => {
+				std::thread::sleep(std::time::Duration::from_millis(900));
+				"{}"
+			}
+			_ => return ("404 Not Found", "text/html", "Not found".to_string()),
+		};
+
+		("200 OK", "text/html", body.to_string())
+	})
+}
+
+const SCENARIOS: &str = r##"
+[[scenario]]
+name = "login-error"
+page = "/login"
+steps = [
+  { fill = "#user", with = "ana" },
+  { fill = "#role", with = "b" },
+  { click = "button" },
+  { wait-for = ".error" },
+]
+
+[[scenario]]
+name = "Name required"
+page = "/app"
+steps = [{ click = "#save" }]
+
+[[scenario]]
+name = "saved"
+page = "/app"
+steps = [{ fill = "#name", with = "Ana \"A\"" }, { click = "#save" }]
+"##;
+
+/// Whether the check passed, and what it printed.
+fn run(root: &Path, args: &[&str]) -> (bool, String) {
+	let out = Command::new(env!("CARGO_BIN_EXE_html-snap"))
+		.arg("--root")
+		.arg(root)
+		.arg("test")
+		.args(args)
+		.env("HTML_SNAP_UPDATE", "no")
+		.output()
+		.unwrap();
+
+	(
+		out.status.success(),
+		String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
+	)
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn checks_the_page_after_the_steps() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let config = |more: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!("url = '{}'\ncrawl = false\n{SCENARIOS}{more}", site()),
+		)
+		.unwrap();
+	};
+	config("");
+
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+	assert!(text.contains("4 passed, 0 failed"), "{text}");
+
+	let snapshots = root.join("tests/snapshots");
+	let read = |name: &str| {
+		let dir = html_snap::scenario_snapshot_dir(name, &snapshots);
+		assert!(dir.join("desktop.png").exists() && dir.join("mobile.png").exists());
+
+		std::fs::read_to_string(dir.join("page.snap")).unwrap()
+	};
+
+	let login = read("login-error");
+	assert!(
+		login.contains("redirected: /login?user=ana&role=b"),
+		"{login}"
+	);
+	assert!(login.contains("Wrong password"), "{login}");
+
+	let required = read("Name required");
+	assert!(
+		required.contains("<p class=\"error\">Name is required</p>"),
+		"{required}"
+	);
+
+	let saved = read("saved");
+	assert!(saved.contains("Saved Ana \"A\""), "{saved}");
+	assert!(saved.contains("<p class=\"error\" hidden=\"\">"), "{saved}");
+
+	// The same again, at another address; and a step that cannot be done.
+	config(
+		"[[scenario]]\nname = 'broken'\npage = '/app'\n\
+		 steps = [{ click = '#save' }, { wait-for = '.done' }]\n",
+	);
+	let (ok, text) = run(root, &["-d", "desktop"]);
+	assert!(!ok, "{text}");
+	assert!(text.contains("4 passed, 1 failed"), "{text}");
+	assert!(
+		text.contains("step 2 (wait-for .done)") && text.contains("the element is hidden"),
+		"{text}"
+	);
+
+	let (ok, text) = run(root, &["--scenario", "login-error"]);
+	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+
+	let (ok, text) = run(root, &["--scenario", "nope"]);
+	assert!(!ok && text.contains("no scenario \"nope\""), "{text}");
+}

@@ -19,6 +19,7 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use html_snap::Device;
 use html_snap::PageCheck;
+use html_snap::Scenario;
 use html_snap::Screenshot;
 use html_snap::UpdateMode;
 use html_snap::UrlChecker;
@@ -71,6 +72,9 @@ enum Command {
 		/// Most pages to check when following links. Default: 100.
 		#[arg(long, value_name = "N", conflicts_with = "paths")]
 		max_pages: Option<usize>,
+		/// Check only this scenario of `html-snap.toml`. Repeat it for more.
+		#[arg(long, value_name = "NAME", conflicts_with_all = ["paths", "crawl", "max_pages"])]
+		scenario: Vec<String>,
 		/// CSS selector of elements to leave out of the snapshots of `--url`
 		/// pages, such as dates. Repeat it for more.
 		#[arg(long, value_name = "SELECTOR", conflicts_with = "paths")]
@@ -120,6 +124,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 			url,
 			crawl,
 			max_pages,
+			scenario,
 			ignore,
 			snapshots,
 			accept,
@@ -139,18 +144,35 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				Config::default()
 			};
 			let ok = if url.is_empty() && config.url.is_none() {
-				if *crawl || max_pages.is_some() || !ignore.is_empty() {
+				if *crawl
+					|| max_pages.is_some()
+					|| !ignore.is_empty()
+					|| !scenario.is_empty()
+					|| !config.scenarios.is_empty()
+				{
 					anyhow::bail!(
-						"--crawl, --max-pages and --ignore check a site, which needs the address: --url, or `url` in html-snap.toml"
+						"--crawl, --max-pages, --ignore and scenarios check a site, which needs the address: --url, or `url` in html-snap.toml"
 					);
 				}
 
 				test(&cli.root, paths, snapshots, &devices, mode)?
 			} else {
 				let ignore: Vec<_> = config.ignore.iter().chain(ignore).cloned().collect();
-				let pages = site_pages(url, *crawl, *max_pages, config)?;
+				let scenarios = site_scenarios(url, *crawl, scenario, &config)?;
+				let pages = if scenario.is_empty() {
+					site_pages(url, *crawl, *max_pages, config)?
+				} else {
+					Pages::new(&[], None)?
+				};
 
-				test_site(&cli.root.join(snapshots), pages, &ignore, &devices, mode)?
+				test_site(
+					&cli.root.join(snapshots),
+					pages,
+					&scenarios,
+					&ignore,
+					&devices,
+					mode,
+				)?
 			};
 
 			if *review && !ok {
@@ -264,10 +286,47 @@ fn site_pages(
 	)
 }
 
+/// The scenarios to check: the ones in `names`, or all of them with the whole
+/// site.
+fn site_scenarios(
+	urls: &[String],
+	crawl: bool,
+	names: &[String],
+	config: &Config,
+) -> Result<Vec<Scenario>> {
+	for name in names {
+		if !config.scenarios.iter().any(|s| s.name == *name) {
+			anyhow::bail!("there is no scenario {name:?} in html-snap.toml");
+		}
+	}
+
+	let whole = crawl || urls.is_empty();
+	let start = urls.first().or(config.url.as_ref());
+
+	config
+		.scenarios
+		.iter()
+		.filter(|s| names.contains(&s.name) || (names.is_empty() && whole))
+		.map(|s| {
+			let start = start.context("scenarios need the address of the site")?;
+			let url = url::Url::parse(start)
+				.and_then(|start| start.join(&s.page))
+				.with_context(|| format!("invalid page {} of {start}", s.page))?;
+
+			Ok(Scenario {
+				name: s.name.clone(),
+				url: url.into(),
+				steps: s.steps()?,
+			})
+		})
+		.collect()
+}
+
 /// Checks pages served at a URL; returns whether all of them matched.
 fn test_site(
 	snapshots: &Path,
 	mut pages: Pages,
+	scenarios: &[Scenario],
 	ignore: &[String],
 	devices: &[Device],
 	mode: UpdateMode,
@@ -280,6 +339,16 @@ fn test_site(
 		pages.add_links(&url, &check.links, snapshots);
 
 		if report(url.as_str(), &check.page) {
+			passed += 1;
+		} else {
+			failed += 1;
+		}
+	}
+
+	for scenario in scenarios {
+		let check = checker.check_scenario(scenario, snapshots, devices, mode);
+
+		if report(&format!("scenario {}", scenario.name), &check) {
 			passed += 1;
 		} else {
 			failed += 1;

@@ -50,6 +50,7 @@ Line endings do not matter: a `page.snap` checked out with CRLF by Git for Windo
 | `--url <url>` | Check a page [served at a URL](/guide/urls) instead of files |
 | `--crawl` | Check [the whole site](/guide/urls#the-whole-site), following its links |
 | `--max-pages <n>` | Most pages to check with `--crawl`. Default: 100 |
+| `--scenario <name>` | Check only this [scenario](/guide/scenarios) |
 | `--ignore <selector>` | Leave elements out of the snapshots of a site |
 | `--accept` | Save new and changed snapshots and pass |
 | `--review` | Review new and changed snapshots right after |

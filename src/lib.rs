@@ -33,6 +33,7 @@ mod url;
 mod visual;
 
 pub use browser::Device;
+pub use browser::Step;
 pub use error::Error;
 pub use error::Result;
 pub use html::SNAP_FILE;
@@ -47,6 +48,8 @@ pub use page::check_page;
 pub use page::check_page_screenshot;
 pub use page::screenshot;
 pub use settings::UpdateMode;
+pub use url::Scenario;
 pub use url::UrlCheck;
 pub use url::UrlChecker;
+pub use url::scenario_snapshot_dir;
 pub use url::url_snapshot_dir;

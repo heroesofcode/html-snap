@@ -62,6 +62,10 @@ cargo html-snap test --url http://localhost:4173/
 
 html-snap waits until the page has no request in progress and stops changing for half a second, so data loaded from an API is in the snapshot. Routes with a hash, like `/#/login`, are pages of their own.
 
+## After a click or a form
+
+To check the error of a form or an open menu, write a [scenario](/guide/scenarios).
+
 ## What changes every time
 
 These are replaced by a placeholder, so they never fail the check:

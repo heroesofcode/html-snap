@@ -34,7 +34,7 @@ cargo html-snap test --url http://localhost:8000/login/    # one page
 cargo html-snap test --url http://localhost:8000 --crawl   # the whole site, following its links
 ```
 
-See the [guide](https://heroesofcode.github.io/html-snap/guide/urls).
+See the [guide](https://heroesofcode.github.io/html-snap/guide/urls). To check the error of a form or an open menu, write a [scenario](https://heroesofcode.github.io/html-snap/guide/scenarios).
 
 ## In Rust tests
 

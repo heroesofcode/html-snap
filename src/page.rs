@@ -323,9 +323,11 @@ pub(crate) fn snapshot_subdir(manifest: &Path, file: &Path) -> PathBuf {
 
 	let mut out = base;
 
-	// Kept for the pages served at a URL.
+	// Kept for the pages served at a URL and the scenarios.
 	if let Some(Component::Normal(first)) = rel.components().next()
-		&& first.eq_ignore_ascii_case(crate::url::URL_DIR)
+		&& [crate::url::URL_DIR, crate::url::SCENARIO_DIR]
+			.iter()
+			.any(|dir| first.eq_ignore_ascii_case(dir))
 	{
 		out.push("_html");
 	}
@@ -556,6 +558,10 @@ mod tests {
 		assert_eq!(
 			snapshot_subdir(Path::new("/repo"), Path::new("/repo/_url/login.html")),
 			Path::new("_html/_url/login.html")
+		);
+		assert_eq!(
+			snapshot_subdir(Path::new("/repo"), Path::new("/repo/_scenario/a.html")),
+			Path::new("_html/_scenario/a.html")
 		);
 	}
 
