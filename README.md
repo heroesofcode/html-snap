@@ -23,6 +23,16 @@ The first run fails because every page is new. Accept the snapshots and commit t
 
 Each page gets a text snapshot of its HTML, CSS and JavaScript, and desktop and mobile screenshots. No browser installed? You still get the text snapshot, and the check works the same.
 
+## Django, React and other apps
+
+Start your server and give the URL of the page, which is compared as rendered by the browser:
+
+```sh
+cargo html-snap test --url http://localhost:8000/login/
+```
+
+See the [guide](https://heroesofcode.github.io/html-snap/guide/urls).
+
 ## In Rust tests
 
 ```sh
@@ -43,6 +53,7 @@ fn home() {
 ## Guide
 
 - [Text snapshots](https://heroesofcode.github.io/html-snap/guide/text-snapshots): what is compared, and all the options
+- [Django, React and other apps](https://heroesofcode.github.io/html-snap/guide/urls): check pages served at a URL
 - [Screenshots](https://heroesofcode.github.io/html-snap/guide/screenshots): devices and supported browsers
 - [Review changes](https://heroesofcode.github.io/html-snap/guide/review): accept, reject and read the diff image
 - [CI](https://heroesofcode.github.io/html-snap/guide/ci): run it on GitHub Actions

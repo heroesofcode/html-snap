@@ -29,6 +29,7 @@ mod page;
 mod panel;
 pub mod review;
 mod settings;
+mod url;
 mod visual;
 
 pub use browser::Device;
@@ -46,3 +47,5 @@ pub use page::check_page;
 pub use page::check_page_screenshot;
 pub use page::screenshot;
 pub use settings::UpdateMode;
+pub use url::UrlChecker;
+pub use url::url_snapshot_dir;

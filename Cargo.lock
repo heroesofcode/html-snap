@@ -618,6 +618,7 @@ dependencies = [
  "similar",
  "tempfile",
  "thiserror",
+ "url",
  "winreg",
 ]
 

@@ -19,6 +19,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/guide/getting-started' },
           { text: 'Text snapshots', link: '/guide/text-snapshots' },
+          { text: 'Django, React and other apps', link: '/guide/urls' },
           { text: 'Screenshots', link: '/guide/screenshots' },
           { text: 'Review changes', link: '/guide/review' },
           { text: 'CI', link: '/guide/ci' },

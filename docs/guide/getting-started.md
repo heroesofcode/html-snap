@@ -28,6 +28,8 @@ tests/snapshots/site/index.html/
 
 The text snapshot decides whether the check passes. The screenshots are there to show what changed.
 
+Is your page made by Django, React or another framework? [Check it by its URL](/guide/urls).
+
 ## In Rust tests
 
 ```sh

@@ -24,7 +24,7 @@ use crate::visual::with_suffix;
 /// since a value in a `static` is never dropped.
 static BROWSER: Mutex<Weak<Browser>> = Mutex::new(Weak::new());
 
-fn shared_browser() -> crate::Result<Arc<Browser>> {
+pub(crate) fn shared_browser() -> crate::Result<Arc<Browser>> {
 	let mut slot = BROWSER.lock().unwrap_or_else(|e| e.into_inner());
 
 	if let Some(browser) = slot.upgrade() {
@@ -139,6 +139,24 @@ pub enum Screenshot {
 	NotTaken(crate::Error),
 }
 
+impl Screenshot {
+	/// The outcome of taking a screenshot and comparing it with `compare`.
+	pub(crate) fn new(
+		png: crate::Result<Vec<u8>>,
+		mode: UpdateMode,
+		compare: impl FnOnce(&[u8]) -> Result<(), String>,
+	) -> Self {
+		match png.map(|png| compare(&png)) {
+			Err(e) => Self::NotTaken(e),
+			Ok(Ok(())) => Self::Matched,
+			// With `Always` a changed screenshot is saved, so an error is a
+			// real one.
+			Ok(Err(msg)) if mode == UpdateMode::Always => Self::Failed(msg),
+			Ok(Err(msg)) => Self::Changed(msg),
+		}
+	}
+}
+
 /// Checks a page against its text snapshot and, when the page is new or
 /// changed (or `mode` is [`UpdateMode::Always`]), takes its screenshots on
 /// `devices` and compares them with `desktop.png` and `mobile.png` next to
@@ -160,7 +178,7 @@ pub fn check_page(
 	let dir = crate::html::snapshot_dir(root, html_path, snapshots);
 	// A pending text snapshot is removed when the page matches again: then the
 	// screenshots taken with it are stale too.
-	let text_was_pending = pending_path(&dir.join(crate::SNAP_FILE)).exists();
+	let text_was_pending = crate::html::is_pending(&dir);
 
 	let mut check = PageCheck {
 		text: crate::check_html_snapshot(root, html_path, snapshots, mode),
@@ -169,16 +187,7 @@ pub fn check_page(
 	};
 
 	if check.text.is_ok() && mode != UpdateMode::Always {
-		// A `.png.new` is never written with `No` (on CI), so with a reverted
-		// change it is stale in any mode. A `.diff.png` is written with `No`
-		// too, maybe by a `check_page_screenshot` failing in this run: it is
-		// only removed outside CI, where every failing screenshot writes its
-		// `.png.new` as well. CI starts from a clean checkout anyway.
-		if text_was_pending {
-			remove_pending_screenshots(&dir, mode == UpdateMode::New);
-		} else if mode == UpdateMode::New {
-			remove_orphan_diffs(&dir);
-		}
+		remove_stale(&dir, text_was_pending, mode);
 
 		return check;
 	}
@@ -203,21 +212,29 @@ pub fn check_page(
 			.and_then(|url| browser.open_on(&url, device))
 			.and_then(|page| page.full_screenshot());
 
-		let screenshot = match png {
-			Err(e) => Screenshot::NotTaken(e),
-			Ok(png) => match check_page_screenshot(root, html_path, snapshots, device, &png, mode) {
-				Ok(()) => Screenshot::Matched,
-				// With `Always` a changed screenshot is saved, so an error is a
-				// real one.
-				Err(msg) if mode == UpdateMode::Always => Screenshot::Failed(msg),
-				Err(msg) => Screenshot::Changed(msg),
-			},
-		};
+		let screenshot = Screenshot::new(png, mode, |png| {
+			check_page_screenshot(root, html_path, snapshots, device, png, mode)
+		});
 
 		check.screenshots.push((device, screenshot));
 	}
 
 	check
+}
+
+/// Removes what is left in `dir` from changes since reverted, once the text
+/// snapshot matches. `text_was_pending`: it had a `page.snap.new` before.
+pub(crate) fn remove_stale(dir: &Path, text_was_pending: bool, mode: UpdateMode) {
+	// A `.png.new` is never written with `No` (on CI), so with a reverted
+	// change it is stale in any mode. A `.diff.png` is written with `No`
+	// too, maybe by a `check_page_screenshot` failing in this run: it is
+	// only removed outside CI, where every failing screenshot writes its
+	// `.png.new` as well. CI starts from a clean checkout anyway.
+	if text_was_pending {
+		remove_pending_screenshots(dir, mode == UpdateMode::New);
+	} else if mode == UpdateMode::New {
+		remove_orphan_diffs(dir);
+	}
 }
 
 /// Removes the pending screenshots in `dir`: `.png.new` files, and with

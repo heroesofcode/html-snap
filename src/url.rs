@@ -1,0 +1,601 @@
+//! Snapshots of pages served at a URL (Django, React, anything): the page is
+//! opened in the browser and compared as rendered, after its JavaScript ran.
+//!
+//! What changes on every run or build without the page changing (CSRF tokens,
+//! nonces, hashes in file names, the server's address) is replaced by a
+//! placeholder such as `[hash]`.
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use scraper::Html;
+use scraper::Node;
+use scraper::Selector;
+use scraper::node::Element;
+use scraper::node::Text;
+use url::Url;
+
+use crate::Device;
+use crate::PageCheck;
+use crate::Screenshot;
+use crate::UpdateMode;
+use crate::browser::Browser;
+use crate::browser::Page;
+use crate::browser::Rendered;
+use crate::settings::VisualSettings;
+
+/// Folder of the URL snapshots, so they never mix with those of HTML files.
+const URL_DIR: &str = "_url";
+
+/// Form fields and `<meta>` names holding a CSRF token: Django, Rails, Laravel,
+/// Spring, ASP.NET, Flask.
+const CSRF_NAMES: &[&str] = &[
+	"csrfmiddlewaretoken",
+	"authenticity_token",
+	"csrf-token",
+	"csrf_token",
+	"_token",
+	"_csrf",
+	"__RequestVerificationToken",
+];
+
+/// Extensions of the files bundlers put a hash in the name of.
+const ASSET_EXTS: &[&str] = &[
+	"js",
+	"mjs",
+	"css",
+	"map",
+	"json",
+	"png",
+	"jpg",
+	"jpeg",
+	"gif",
+	"svg",
+	"webp",
+	"avif",
+	"ico",
+	"woff",
+	"woff2",
+	"ttf",
+	"otf",
+	"eot",
+	"mp4",
+	"webm",
+	"webmanifest",
+];
+
+/// Checks pages served at a URL. Keeps one browser open for all of them.
+pub struct UrlChecker {
+	browser: Arc<Browser>,
+	ignore: Vec<String>,
+	selectors: Vec<Selector>,
+}
+
+impl UrlChecker {
+	/// Starts the browser, which is required here. `ignore` has CSS selectors
+	/// of the elements left out of the snapshots: dates, random content.
+	pub fn new(ignore: &[String]) -> Result<Self, String> {
+		let selectors = ignore
+			.iter()
+			.map(|s| {
+				Selector::parse(s).map_err(|e| format!("html-snap: invalid CSS selector {s:?}: {e}"))
+			})
+			.collect::<Result<_, _>>()?;
+		let browser = crate::page::shared_browser().map_err(|e| format!("html-snap: {e}"))?;
+
+		Ok(Self {
+			browser,
+			ignore: ignore.to_vec(),
+			selectors,
+		})
+	}
+
+	/// Checks the page at `url` against `page.snap` in [`url_snapshot_dir`]. As
+	/// with files, screenshots on `devices` are taken when the page is new or
+	/// changed, and do not fail the check.
+	///
+	/// A page that cannot be opened fails. One answered with an error status
+	/// (404, 500) is compared like any other: the status is in the snapshot.
+	pub fn check(
+		&self,
+		url: &str,
+		snapshots: &Path,
+		devices: &[Device],
+		mode: UpdateMode,
+	) -> PageCheck {
+		let mut check = PageCheck {
+			text: Ok(()),
+			screenshots: Vec::new(),
+			browser_error: None,
+		};
+
+		// The text is always the desktop page, whatever the screenshots are of.
+		let opened = parse(url).and_then(|parsed| {
+			let page = self
+				.browser
+				.open_url(parsed.as_str(), Device::Desktop)
+				.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
+			let rendered = page
+				.rendered()
+				.map_err(|e| format!("html-snap: could not read {url}: {e}"))?;
+
+			Ok((parsed, page, rendered))
+		});
+		let (parsed, desktop, rendered) = match opened {
+			Ok(opened) => opened,
+			Err(msg) => {
+				check.text = Err(msg);
+
+				return check;
+			}
+		};
+
+		let dir = snapshots.join(subdir(&parsed));
+		let text = snapshot(&parsed, &rendered, &self.selectors);
+		let was_pending = crate::html::is_pending(&dir);
+		check.text = crate::html::check_text(&dir, &text, mode);
+
+		if check.text.is_ok() && mode != UpdateMode::Always {
+			crate::page::remove_stale(&dir, was_pending, mode);
+
+			return check;
+		}
+
+		let mut desktop = Some(desktop);
+
+		for &device in devices {
+			let page = match device {
+				Device::Desktop => desktop.take().map(Ok),
+				Device::Mobile => None,
+			};
+			let png = page
+				.unwrap_or_else(|| self.browser.open_url(parsed.as_str(), device))
+				.and_then(|page| self.screenshot(&page));
+			let screenshot = Screenshot::new(png, mode, |png| {
+				crate::visual::check(
+					&dir.join(device.name()),
+					png,
+					&VisualSettings::default(),
+					mode,
+				)
+			});
+
+			check.screenshots.push((device, screenshot));
+		}
+
+		check
+	}
+
+	fn screenshot(&self, page: &Page) -> crate::Result<Vec<u8>> {
+		// One rule each: an invalid one would drop the others.
+		let hide: String = self
+			.ignore
+			.iter()
+			.map(|s| format!("{s} {{ visibility: hidden !important; }} "))
+			.collect();
+		page.stabilize(&hide)?;
+		page.full_screenshot()
+	}
+}
+
+/// Folder holding the snapshots of the page at `url`:
+/// `http://localhost:8000/login/` is `<snapshots>/_url/login`. The host is not
+/// part of it, so a page has the same snapshot on any port.
+pub fn url_snapshot_dir(url: &str, snapshots: &Path) -> Result<PathBuf, String> {
+	Ok(snapshots.join(subdir(&parse(url)?)))
+}
+
+fn parse(url: &str) -> Result<Url, String> {
+	match Url::parse(url) {
+		Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => Ok(parsed),
+		Err(e) if url.contains("://") => Err(format!("html-snap: invalid URL {url}: {e}")),
+		_ => Err(format!(
+			"html-snap: invalid URL {url}: it must start with http:// or https://"
+		)),
+	}
+}
+
+fn subdir(url: &Url) -> PathBuf {
+	let mut name = url.path().trim_matches('/').to_string();
+
+	// `/?q=a` and `/#/login` are pages of their own.
+	for (mark, part) in [("%3F", url.query()), ("%23", url.fragment())] {
+		if let Some(part) = part.filter(|p| !p.is_empty()) {
+			name.push_str(mark);
+			name.push_str(&part.replace('/', "%2F"));
+		}
+	}
+
+	let mut dir = PathBuf::from(URL_DIR);
+
+	for segment in name.split('/').filter(|s| !s.is_empty()) {
+		// Characters not allowed in Windows file names.
+		let mut safe = String::new();
+
+		for c in segment.chars() {
+			if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\\') {
+				safe.push_str(&format!("%{:02X}", c as u32));
+			} else {
+				safe.push(c);
+			}
+		}
+
+		dir.push(safe);
+	}
+
+	dir
+}
+
+/// The text snapshot of a rendered page: the normalized page, then its CSS.
+fn snapshot(requested: &Url, page: &Rendered, ignore: &[Selector]) -> String {
+	let mut doc = Html::parse_document(&page.html);
+	remove_ignored(&mut doc, ignore);
+	mask_document(&mut doc);
+
+	let path_of = |url: &Url| url[url::Position::BeforePath..].to_string();
+	let mut out = format!("---\nsource: {}\n", path_of(requested));
+
+	if let Ok(url) = Url::parse(&page.url)
+		&& url != *requested
+	{
+		let to = if url.origin() == requested.origin() {
+			path_of(&url)
+		} else {
+			url.to_string()
+		};
+		out.push_str(&format!("redirected: {to}\n"));
+	}
+
+	if page.status != 0 {
+		out.push_str(&format!("status: {}\n", page.status));
+	}
+
+	out.push_str("---\n");
+	crate::html::print_document(&doc, &mut out);
+	out.push_str(&mask_hashes(&page.css));
+
+	mask_origin(&out, &requested.origin().ascii_serialization())
+}
+
+/// Empties the elements matching `ignore`. The element itself stays, so its
+/// removal from the page is still a change.
+fn remove_ignored(doc: &mut Html, ignore: &[Selector]) {
+	let ids: Vec<_> = ignore
+		.iter()
+		.flat_map(|s| doc.select(s).map(|el| el.id()))
+		.collect();
+
+	for id in ids {
+		let Some(mut node) = doc.tree.get_mut(id) else {
+			continue;
+		};
+
+		while let Some(mut child) = node.first_child() {
+			child.detach();
+		}
+
+		let mut void = false;
+
+		if let Node::Element(el) = node.value() {
+			el.attrs.clear();
+			void = crate::html::is_void(el.name());
+		}
+
+		if !void {
+			node.append(Node::Text(Text {
+				text: "[ignored]".into(),
+			}));
+		}
+	}
+}
+
+fn mask_document(doc: &mut Html) {
+	for node in doc.tree.values_mut() {
+		if let Node::Element(el) = node {
+			mask_element(el);
+		}
+	}
+
+	// Inline scripts and styles name hashed files too.
+	let raw = Selector::parse("script, style").expect("valid");
+	let texts: Vec<_> = doc
+		.select(&raw)
+		.flat_map(|el| el.children().map(|c| c.id()))
+		.collect();
+
+	for id in texts {
+		if let Some(mut node) = doc.tree.get_mut(id)
+			&& let Node::Text(text) = node.value()
+		{
+			text.text = mask_hashes(&text.text).as_str().into();
+		}
+	}
+}
+
+fn mask_element(el: &mut Element) {
+	let token_attr = match el.name() {
+		"input" => "value",
+		"meta" => "content",
+		_ => "",
+	};
+	let csrf = el.attr("name").is_some_and(|n| CSRF_NAMES.contains(&n));
+
+	for (name, value) in el.attrs.iter_mut() {
+		let name: &str = &name.local;
+
+		if csrf && name == token_attr {
+			*value = "[csrf]".into();
+		} else if name == "nonce" {
+			*value = "[nonce]".into();
+		} else if name == "integrity" {
+			// The hash of the file's content.
+			*value = "[hash]".into();
+		} else {
+			let masked = mask_hashes(value);
+
+			if masked != **value {
+				*value = masked.as_str().into();
+			}
+		}
+	}
+}
+
+/// Replaces the server's address, which often has a random port in tests.
+fn mask_origin(text: &str, origin: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut rest = text;
+
+	while let Some(at) = rest.find(origin) {
+		let (before, after) = (&rest[..at], &rest[at + origin.len()..]);
+		// `http://localhost:80` is not the start of `http://localhost:8000`.
+		let longer = after.starts_with(|c: char| c.is_ascii_alphanumeric() || ":.-".contains(c));
+		out.push_str(before);
+		out.push_str(if longer { origin } else { "[origin]" });
+		rest = after;
+	}
+
+	out.push_str(rest);
+
+	out
+}
+
+/// Replaces the hash bundlers put in file names: `/assets/index-BsX3kLmP.js`
+/// becomes `/assets/index-[hash].js`.
+fn mask_hashes(text: &str) -> String {
+	let in_url = |c: char| c.is_ascii_alphanumeric() || "_-./:?=&%~@+".contains(c);
+	let mut out = String::with_capacity(text.len());
+	let mut rest = text;
+
+	while !rest.is_empty() {
+		let end = rest.find(|c| !in_url(c)).unwrap_or(rest.len());
+		let (url, after) = rest.split_at(end);
+		mask_url(url, &mut out);
+
+		let next = after.find(in_url).unwrap_or(after.len());
+		out.push_str(&after[..next]);
+		rest = &after[next..];
+	}
+
+	out
+}
+
+fn mask_url(url: &str, out: &mut String) {
+	let (path, query) = match url.split_once('?') {
+		Some((path, query)) => (path, Some(query)),
+		None => (url, None),
+	};
+	let (dir, name) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
+	let asset = name
+		.rsplit_once('.')
+		.filter(|(_, ext)| ASSET_EXTS.contains(ext));
+
+	let Some((stem, ext)) = asset else {
+		out.push_str(url);
+
+		return;
+	};
+
+	out.push_str(dir);
+
+	for (i, part) in stem.split('.').enumerate() {
+		if i > 0 {
+			out.push('.');
+		}
+
+		out.push_str(&mask_name_part(part, i == 0));
+	}
+
+	out.push('.');
+	out.push_str(ext);
+
+	if let Some(query) = query {
+		// Cache busting: `app.js?v=0a1b2c3d`. A plain `?v=2` is kept.
+		let query: Vec<_> = query
+			.split('&')
+			.map(|pair| match pair.split_once('=') {
+				Some((key, value)) if is_hex_hash(value, 8) => format!("{key}=[hash]"),
+				_ if is_hex_hash(pair, 8) => "[hash]".to_string(),
+				_ => pair.to_string(),
+			})
+			.collect();
+		out.push('?');
+		out.push_str(&query.join("&"));
+	}
+}
+
+/// `part` is a piece of a file name between dots; `first` if it starts the name.
+fn mask_name_part(part: &str, first: bool) -> String {
+	// A whole name is only a hash when long: `decade12.css` is a name.
+	if is_hex_hash(part, if first { 12 } else { 8 }) || (!first && is_mixed_hash(part)) {
+		return "[hash]".to_string();
+	}
+
+	if let Some(i) = part.rfind(['-', '_'])
+		&& is_hex_hash(&part[i + 1..], 8)
+	{
+		return format!("{}[hash]", &part[..=i]);
+	}
+
+	// Vite's and esbuild's are 8 characters, and may have a `-` inside.
+	if part.len() > 9 {
+		let (name, hash) = part.split_at(part.len() - 8);
+
+		if name.ends_with('-') && is_mixed_hash(hash) {
+			return format!("{name}[hash]");
+		}
+	}
+
+	part.to_string()
+}
+
+/// Hexadecimal, with digits and letters: `20261218` is a date.
+fn is_hex_hash(s: &str, min: usize) -> bool {
+	s.len() >= min
+		&& s
+			.bytes()
+			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+		&& s.bytes().any(|b| b.is_ascii_digit())
+		&& s.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+/// 8 characters of base64 or base32, told from a word (`homepage`, `DarkMode`)
+/// by its capitals and digits.
+fn is_mixed_hash(s: &str) -> bool {
+	let upper = s.bytes().filter(u8::is_ascii_uppercase).count();
+	let digits = s.bytes().filter(u8::is_ascii_digit).count();
+
+	s.len() == 8
+		&& s
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+		&& ((upper > 0 && digits > 0) || upper > 2)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn snap(html: &str, ignore: &[&str]) -> String {
+		let url = parse("http://localhost:8000/a/").unwrap();
+		let page = Rendered {
+			html: html.to_string(),
+			css: String::new(),
+			url: url.to_string(),
+			status: 200,
+		};
+		let ignore: Vec<_> = ignore.iter().map(|s| Selector::parse(s).unwrap()).collect();
+
+		snapshot(&url, &page, &ignore)
+	}
+
+	#[test]
+	fn folders() {
+		let dir = |url: &str| url_snapshot_dir(url, Path::new("s")).unwrap();
+
+		assert_eq!(dir("http://localhost:8000"), Path::new("s/_url"));
+		assert_eq!(
+			dir("http://localhost:8000/blog/a/"),
+			Path::new("s/_url/blog/a")
+		);
+		assert_eq!(dir("http://x/a?q=b/c"), Path::new("s/_url/a%3Fq=b%2Fc"));
+		assert_eq!(dir("http://x/#/login"), Path::new("s/_url/%23%2Flogin"));
+		assert_eq!(dir("http://x/../../etc"), Path::new("s/_url/etc"));
+		assert_eq!(dir("http://x/a:b"), Path::new("s/_url/a%3Ab"));
+	}
+
+	#[test]
+	fn only_http_urls() {
+		for url in ["localhost:8000/a", "file:///a.html", "/a", "http://"] {
+			assert!(parse(url).is_err(), "{url}");
+		}
+	}
+
+	#[test]
+	fn hashes_in_file_names() {
+		for (url, masked) in [
+			("/assets/index-BsX3kLmP.js", "/assets/index-[hash].js"),
+			("/assets/index-Bs-3kLmP.js", "/assets/index-[hash].js"),
+			("/assets/index-BsXkLmPq.css", "/assets/index-[hash].css"),
+			("main-5KX7ZQ2A.js", "main-[hash].js"),
+			("/static/js/main.0a1b2c3d.js", "/static/js/main.[hash].js"),
+			("main.0a1b2c3d.chunk.js", "main.[hash].chunk.js"),
+			("/static/base.5af66c1b1797.css", "/static/base.[hash].css"),
+			("0a1b2c3d4e5f6a7b.js", "[hash].js"),
+			("app.js?v=0a1b2c3d", "app.js?v=[hash]"),
+			(
+				"a.0a1b2c3d.png 1x, b.0a1b2c3d.png 2x",
+				"a.[hash].png 1x, b.[hash].png 2x",
+			),
+			("url(\"/f.0a1b2c3d.woff2\")", "url(\"/f.[hash].woff2\")"),
+		] {
+			assert_eq!(mask_hashes(url), masked);
+		}
+
+		for url in [
+			"/static/style.css",
+			"/static/site-homepage.js",
+			"logo-DarkMode.svg",
+			"report-20261218.png",
+			"jquery-3.7.1.min.js",
+			"app.js?v=2",
+			"/users/0a1b2c3d4e5f",
+			"olá, ção",
+		] {
+			assert_eq!(mask_hashes(url), url);
+		}
+	}
+
+	#[test]
+	fn tokens() {
+		let page = |token: &str| {
+			snap(
+				&format!(
+					"<meta name=csrf-token content={token}><script nonce={token}>a</script>\
+					 <input type=hidden name=csrfmiddlewaretoken value={token}><input name=q value=kept>"
+				),
+				&[],
+			)
+		};
+		assert_eq!(page("one"), page("two"));
+		assert!(page("one").contains("kept"));
+	}
+
+	#[test]
+	fn ignored_elements() {
+		let page = |time: &str| {
+			format!("<p>a</p><time datetime={time}>at <b>{time}</b></time><img class=r src={time}>")
+		};
+		let ignore = ["time", "time b", ".r"];
+		let s = snap(&page("1"), &ignore);
+
+		assert_eq!(s, snap(&page("2"), &ignore));
+		assert!(s.contains("<time>[ignored]</time>\n"), "{s}");
+		assert!(s.contains("<img>\n"), "{s}");
+		assert_ne!(s, snap("<p>a</p>", &ignore));
+	}
+
+	#[test]
+	fn origin() {
+		assert_eq!(
+			mask_origin("http://a:80/x http://a:8000/x http://a:80", "http://a:80"),
+			"[origin]/x http://a:8000/x [origin]"
+		);
+	}
+
+	#[test]
+	fn redirects_and_status() {
+		let requested = parse("http://localhost:8000/admin/").unwrap();
+		let page = Rendered {
+			html: "<p>a</p>".to_string(),
+			css: String::new(),
+			url: "http://localhost:8000/login/?next=/admin/".to_string(),
+			status: 404,
+		};
+		let s = snapshot(&requested, &page, &[]);
+		assert!(
+			s.starts_with("---\nsource: /admin/\nredirected: /login/?next=/admin/\nstatus: 404\n---\n"),
+			"{s}"
+		);
+	}
+}

@@ -25,6 +25,7 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 scraper = "0.29"
 similar = "3"
 thiserror = "2.0.21"
+url = "2.5.9"
 
 [target."cfg(windows)".dependencies]
 winreg = "0.56"
