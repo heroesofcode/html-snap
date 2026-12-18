@@ -210,15 +210,15 @@ pub fn check_page(
 	};
 
 	if check.text.is_ok() && mode != UpdateMode::Always {
-		// With `No` (on CI) nothing is removed: a `.diff.png` with no
-		// `.png.new` may be from an `assert_page_snapshot` that failed in this
-		// run. CI starts from a clean checkout, so nothing stale is left there.
-		if mode == UpdateMode::New {
-			if text_was_pending {
-				remove_pending_screenshots(&dir);
-			} else {
-				remove_orphan_diffs(&dir);
-			}
+		// A `.png.new` is never written with `No` (on CI), so with a reverted
+		// change it is stale in any mode. A `.diff.png` is written with `No`
+		// too, maybe by an `assert_page_snapshot` failing in this run: it is
+		// only removed outside CI, where every failing screenshot writes its
+		// `.png.new` as well. CI starts from a clean checkout anyway.
+		if text_was_pending {
+			remove_pending_screenshots(&dir, mode == UpdateMode::New);
+		} else if mode == UpdateMode::New {
+			remove_orphan_diffs(&dir);
 		}
 
 		return check;
@@ -261,12 +261,16 @@ pub fn check_page(
 	check
 }
 
-/// Removes the pending screenshots in `dir`: `.png.new` and `.diff.png` files.
-fn remove_pending_screenshots(dir: &Path) {
+/// Removes the pending screenshots in `dir`: `.png.new` files, and with
+/// `diffs` the `.diff.png` files.
+fn remove_pending_screenshots(dir: &Path, diffs: bool) {
 	for device in [Device::Desktop, Device::Mobile] {
 		let base = dir.join(device.name());
 		let _ = std::fs::remove_file(pending_path(&with_suffix(&base, PNG_EXT)));
-		let _ = std::fs::remove_file(with_suffix(&base, DIFF_SUFFIX));
+
+		if diffs {
+			let _ = std::fs::remove_file(with_suffix(&base, DIFF_SUFFIX));
+		}
 	}
 }
 
@@ -507,7 +511,7 @@ mod tests {
 	}
 
 	#[test]
-	fn nothing_is_removed_on_ci() {
+	fn reverted_change_on_ci_removes_pending_screenshots_only() {
 		let (root, dir) = project("<p>a</p>");
 		let root = root.path();
 		check(root, UpdateMode::Always);
@@ -515,10 +519,17 @@ mod tests {
 		check(root, UpdateMode::New);
 		touch(&dir, &["desktop.png.new", "desktop.diff.png"]);
 
+		// `page.snap.new` goes, and the `.png.new` taken with it; the
+		// `.diff.png` may be from an `assert_page_snapshot` in the same run.
 		std::fs::write(root.join("index.html"), "<p>a</p>").unwrap();
 		assert!(check(root, UpdateMode::No).passed());
-		assert!(exists(&dir, "desktop.png.new"));
+		assert!(!exists(&dir, "page.snap.new"));
+		assert!(!exists(&dir, "desktop.png.new"));
 		assert!(exists(&dir, "desktop.diff.png"));
+
+		// Outside CI, it is left alone with no `.png.new`: stale.
+		assert!(check(root, UpdateMode::New).passed());
+		assert!(!exists(&dir, "desktop.diff.png"));
 	}
 
 	#[test]
