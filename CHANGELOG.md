@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.0](https://github.com/heroesofcode/html-snap/compare/v0.2.0...v0.3.0) - 2026-12-18
+
+### Features
+
+- add assert_html_snapshot, the text snapshot test for Rust with screenshots of what changed ([#25](https://github.com/heroesofcode/html-snap/pull/25))
+- take screenshots of new and changed pages in cargo html-snap test ([#24](https://github.com/heroesofcode/html-snap/pull/24))
+
 ## [0.2.0](https://github.com/heroesofcode/html-snap/compare/v0.1.0...v0.2.0) - 2026-12-18
 
 ### Documentation
