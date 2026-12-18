@@ -23,6 +23,10 @@
 //! the old and new screenshots and the changed pixels side by side) and the test fails. Review them with
 //! `cargo html-snap review`, or accept everything by running the tests with
 //! `HTML_SNAP_UPDATE=always`.
+//!
+//! To test the page's markup, text, CSS and JavaScript instead, the same on
+//! every system, use [`assert_html_snapshot`]: it fails only when the text
+//! snapshot changes, and takes screenshots then to see what changed.
 
 mod browser;
 mod error;
@@ -41,7 +45,11 @@ pub use html::check_html_snapshot;
 pub use html::diff_text;
 pub use html::html_snapshot;
 pub use html::snapshot_dir;
+pub use page::PageCheck;
+pub use page::Screenshot;
+pub use page::assert_html_snapshot;
 pub use page::assert_page_snapshot;
+pub use page::check_page;
 pub use page::check_page_screenshot;
 pub use page::screenshot;
 pub use settings::UpdateMode;

@@ -12,14 +12,12 @@ use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
 use html_snap::Device;
-use html_snap::SNAP_FILE;
+use html_snap::Screenshot;
 use html_snap::UpdateMode;
-use html_snap::check_html_snapshot;
-use html_snap::check_page_screenshot;
+use html_snap::check_page;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 use html_snap::screenshot;
-use html_snap::snapshot_dir;
 
 #[derive(Parser)]
 #[command(
@@ -173,79 +171,40 @@ fn test(
 	}
 
 	let (mut passed, mut failed) = (0, 0);
-	// Whether Chrome works: unknown until the first screenshot. If that one
-	// cannot be taken, Chrome is taken as not found and the check goes on with
-	// the text snapshots.
-	let mut browser = None;
+	// Emptied when the browser cannot be started (Chrome not found): the check
+	// goes on with the text snapshots.
+	let mut devices = devices;
 
 	for page in &pages {
-		let dir = snapshot_dir(root, page, &snapshots);
-		// A pending text snapshot is removed when the page matches again: then
-		// the screenshots taken with it are stale too.
-		let text_was_pending = dir.join(format!("{SNAP_FILE}.new")).exists();
-		let text = check_html_snapshot(root, page, &snapshots, mode);
+		let check = check_page(root, page, &snapshots, devices, mode);
+		let page_passed = check.passed();
 
-		match &text {
+		match &check.text {
 			Ok(()) => println!("ok    {}", page.display()),
 			Err(msg) => println!("FAIL  {}\n{msg}\n", page.display()),
 		}
 
-		let mut page_ok = text.is_ok();
-
-		if page_ok && mode != UpdateMode::Always {
-			// The change that took these screenshots was reverted: remove them,
-			// so a stale one is not accepted. Others pending (skipped in a
-			// review, or from `assert_page_snapshot`) are kept.
-			if text_was_pending {
-				remove_pending_screenshots(&dir);
-			} else {
-				remove_orphan_diffs(&dir);
-			}
-
-			passed += 1;
-
-			continue;
+		if let Some(e) = check.browser_error {
+			eprintln!("warning: screenshots skipped: {}\n", chrome_hint(e));
+			devices = &[];
 		}
 
-		for &device in devices {
-			if browser == Some(false) {
-				break;
-			}
-
-			let png = match screenshot(root.join(page), device) {
-				Ok(png) => png,
-				Err(e) if browser.is_none() => {
-					eprintln!("warning: screenshots skipped: {}\n", chrome_hint(e));
-					browser = Some(false);
-
-					break;
+		for (device, screenshot) in check.screenshots {
+			match screenshot {
+				Screenshot::Matched => {}
+				Screenshot::Changed(msg) => println!("{msg}\n"),
+				Screenshot::Failed(msg) => {
+					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name())
 				}
-				Err(e) => {
-					eprintln!(
-						"warning: no {} screenshot of {}: {e}\n",
-						device.name(),
-						page.display()
-					);
-
-					continue;
-				}
-			};
-
-			browser = Some(true);
-
-			if let Err(msg) = check_page_screenshot(root, page, &snapshots, device, &png, mode) {
-				// With `Always` a changed screenshot is saved, so an error is a
-				// real one: the stored image could not be read or written.
-				if mode == UpdateMode::Always {
-					page_ok = false;
-					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name());
-				} else {
-					println!("{msg}\n");
-				}
+				Screenshot::NotTaken(e) => eprintln!(
+					"warning: no {} screenshot of {}: {e}\n",
+					device.name(),
+					page.display()
+				),
 			}
 		}
 
-		if page_ok {
+		if page_passed {
 			passed += 1;
 		} else {
 			failed += 1;
@@ -276,28 +235,6 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 	}
 
 	Ok(())
-}
-
-/// Removes the screenshots pending in `dir`: `.png.new` and `.diff.png` files.
-fn remove_pending_screenshots(dir: &Path) {
-	for device in [Device::Desktop, Device::Mobile] {
-		let name = device.name();
-		let _ = std::fs::remove_file(dir.join(format!("{name}.png.new")));
-		let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
-	}
-}
-
-/// Removes `.diff.png` files with no `.png.new` next to them: those are
-/// written with `CI` set, where no pending screenshot is, and are stale once
-/// the page matches again.
-fn remove_orphan_diffs(dir: &Path) {
-	for device in [Device::Desktop, Device::Mobile] {
-		let name = device.name();
-
-		if !dir.join(format!("{name}.png.new")).exists() {
-			let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
-		}
-	}
 }
 
 /// The chosen devices, or desktop and mobile if none was.
