@@ -6,11 +6,11 @@ html-snap takes snapshots of HTML pages. If a page changes, the check fails and 
 
 | | Text snapshot | Screenshot |
 |---|---|---|
-| Run with | `cargo html-snap test` | `cargo html-snap test`, when a page is new or changed; or `cargo test` with `assert_page_snapshot` |
+| Run with | `cargo html-snap test`, or `cargo test` with `assert_html_snapshot` | taken with the text snapshot when a page is new or changed, to see what changed; or `cargo test` with `assert_page_snapshot`, as the test itself |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
 | Needs a browser | no | yes (Chrome or Chromium) |
-| Needs Rust test code | no, works for any project | no with `cargo html-snap test`; yes with `assert_page_snapshot` |
+| Needs Rust test code | no with `cargo html-snap test`, so it works for any project | no, except with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
 

@@ -22,6 +22,19 @@ Each page is compared with `tests/snapshots/<page>/page.snap`. The snapshot hold
 +  --brown: #7a4630;
 ```
 
+## In Rust tests: `assert_html_snapshot`
+
+```rust
+use html_snap::assert_html_snapshot;
+
+#[test]
+fn home() {
+    assert_html_snapshot("site/index.html");
+}
+```
+
+`cargo test` then does what `cargo html-snap test` does for one page, screenshots of what changed included. The path is relative to the crate root, and the snapshots go to `snapshots/` next to the test file. Add html-snap with `cargo add --dev html-snap`.
+
 ## Options
 
 | Option | |

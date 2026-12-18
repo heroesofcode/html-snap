@@ -1,6 +1,6 @@
 # Screenshots
 
-`cargo html-snap test` takes screenshots of the pages that are new or changed, to see what changed: see [Screenshots of what changed](/guide/text-snapshots#screenshots-of-what-changed). To make the screenshots the test itself, use `assert_page_snapshot`.
+`cargo html-snap test` and `assert_html_snapshot` take screenshots of the pages that are new or changed, to see what changed: see [Screenshots of what changed](/guide/text-snapshots#screenshots-of-what-changed). To make the screenshots the test itself, use `assert_page_snapshot`.
 
 ## Screenshot tests in Rust
 

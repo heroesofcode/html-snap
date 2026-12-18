@@ -19,7 +19,7 @@ hero:
 features:
   - icon: 📝
     title: Text snapshots
-    details: The page in a normalized form, with its local CSS and JavaScript. Formatting is ignored; any change to markup, text, styles or scripts fails with a diff.
+    details: The page in a normalized form, with its local CSS and JavaScript. Formatting is ignored; any change to markup, text, styles or scripts fails with a diff. From the CLI or from Rust tests.
     link: /guide/text-snapshots
   - icon: 📸
     title: Desktop and mobile screenshots

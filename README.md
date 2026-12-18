@@ -10,7 +10,7 @@ Snapshot tests for HTML pages, written in Rust 🦀. If the page changes, the te
 - [Install](#install)
 - [Check pages: `cargo html-snap test`](#check-pages-cargo-html-snap-test)
 - [Take screenshots: `cargo html-snap png`](#take-screenshots-cargo-html-snap-png)
-- [Screenshot tests in Rust: `assert_page_snapshot`](#screenshot-tests-in-rust-assert_page_snapshot)
+- [Tests in Rust: `assert_html_snapshot`, `assert_page_snapshot`](#tests-in-rust)
 - [Review changes](#review-changes) · [see what broke](#see-what-broke)
 - [CI](#ci)
 - [Requirements](#requirements)
@@ -21,11 +21,11 @@ There are two kinds of snapshots:
 
 | | Text snapshot | Screenshot |
 |---|---|---|
-| Run with | `cargo html-snap test` | `cargo html-snap test`, when a page is new or changed; or `cargo test` with `assert_page_snapshot` |
+| Run with | `cargo html-snap test`, or `cargo test` with `assert_html_snapshot` | taken with the text snapshot when a page is new or changed, to see what changed; or `cargo test` with `assert_page_snapshot`, as the test itself |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
 | Needs a browser | no | yes (Chrome or Chromium) |
-| Needs Rust test code | no, works for any project | no with `cargo html-snap test`; yes with `assert_page_snapshot` |
+| Needs Rust test code | no with `cargo html-snap test`, so it works for any project | no, except with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
 
@@ -108,7 +108,7 @@ cargo html-snap png site/index.html -d mobile -o docs/
 
 This only saves the images, to put in a README or send to someone. Nothing is compared. It needs Chrome or Chromium.
 
-## Screenshot tests in Rust: `assert_page_snapshot`
+## Tests in Rust
 
 Add html-snap to your dev-dependencies:
 
@@ -123,7 +123,24 @@ Or in `Cargo.toml`:
 html-snap = "0.2"
 ```
 
-Write a test for each device:
+### Text snapshot tests: `assert_html_snapshot`
+
+```rust
+use html_snap::assert_html_snapshot;
+
+#[test]
+fn home() {
+    assert_html_snapshot("site/index.html");
+}
+```
+
+Then run `cargo test`. It does what `cargo html-snap test` does for one page: the page is compared with its text snapshot, `page.snap`, and the test fails if the page is new or changed. When it is, screenshots on desktop and mobile are taken too, and a changed one gets a [diff image](#see-what-broke), so you see what changed on screen.
+
+The screenshots never fail the test, so it passes or fails the same on macOS and Linux. Without Chrome, a warning is printed and only the text snapshot is checked. A page that did not change does not open the browser.
+
+### Screenshot tests: `assert_page_snapshot`
+
+Here the screenshot is the test: write one for each device.
 
 ```rust
 use html_snap::{assert_page_snapshot, Device};
