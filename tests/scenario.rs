@@ -39,6 +39,14 @@ fn site() -> String {
 				 <button id=wide onclick=\"out.textContent = 'Wide'\">Wide</button><p id=out></p>\
 				 <div id=menu><button id=item onclick=\"out.textContent = 'Chosen'\"></button></div>"
 			}
+			"/fields" => {
+				"<select id=role><option value=a>A</option></select><input id=age type=number>\
+				 <input id=terms type=checkbox><textarea id=note></textarea><input id=color type=color>"
+			}
+			"/mobile-away" => {
+				"<meta name=viewport content='width=device-width'><p>Here</p>\
+				 <script>if (innerWidth < 600) location = 'http://127.0.0.1:1/'</script>"
+			}
 			"/api" => {
 				std::thread::sleep(std::time::Duration::from_millis(900));
 				"{}"
@@ -233,4 +241,61 @@ fn fails_if_the_next_page_does_not_open_on_mobile() {
 		"{text}"
 	);
 	assert!(!root.join("tests/snapshots").exists());
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn fails_if_a_field_does_not_take_the_value() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let site = site();
+	let fill = |steps: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!("url = '{site}'\n[[scenario]]\nname = 'fill'\npage = '/fields'\nsteps = [{steps}]\n"),
+		)
+		.unwrap();
+
+		run(root, &["--accept", "--scenario", "fill", "-d", "desktop"])
+	};
+
+	for (step, problem) in [
+		(
+			"{ fill = '#role', with = 'z' }",
+			"does not accept this value",
+		),
+		(
+			"{ fill = '#age', with = 'ten' }",
+			"does not accept this value",
+		),
+		("{ fill = '#terms', with = 'on' }", "use click to choose it"),
+	] {
+		let (ok, text) = fill(step);
+		assert!(!ok && text.contains(problem), "{step}: {text}");
+	}
+
+	// Changed by the field only in form.
+	let (ok, text) =
+		fill(r##"{ fill = "#note", with = "a\r\nb" }, { fill = "#color", with = "#FF0000" }"##);
+	assert!(ok, "{text}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn takes_no_screenshot_of_the_error_page_of_the_browser() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let url = format!("{}/mobile-away", site().trim_end_matches('/'));
+	std::fs::write(
+		root.join("html-snap.toml"),
+		format!("url = '{url}'\ncrawl = false\n"),
+	)
+	.unwrap();
+
+	let (_, text) = run(root, &["--accept"]);
+	assert!(text.contains("the next page did not open"), "{text}");
+
+	let dir = html_snap::url_snapshot_dir(&url, &root.join("tests/snapshots")).unwrap();
+	assert!(dir.join("desktop.png").exists(), "{text}");
+	assert!(!dir.join("mobile.png").exists(), "{text}");
 }

@@ -27,7 +27,7 @@ Each scenario has its own snapshots, in `tests/snapshots/_scenario/<name>/`, wit
 
 | | |
 |---|---|
-| `{ fill = "#email", with = "ana@example.com" }` | Write in a field, or choose the `value` of a `<select>` |
+| `{ fill = "#email", with = "ana@example.com" }` | Write in a field, or choose the `value` of a `<select>`. For a checkbox or a radio button, use `click` |
 | `{ click = "button" }` | Click an element |
 | `{ wait-for = ".error" }` | Wait for an element to appear |
 
