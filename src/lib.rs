@@ -41,5 +41,6 @@ pub use html::check_html_snapshot;
 pub use html::diff_text;
 pub use html::html_snapshot;
 pub use page::assert_page_snapshot;
+pub use page::check_page_screenshot;
 pub use page::screenshot;
 pub use settings::UpdateMode;

@@ -1,5 +1,23 @@
 # Screenshots
 
+## Screenshot tests from the CLI
+
+No Rust test code needed, so it works in any project:
+
+```sh
+cargo html-snap test --screenshots              # text snapshot, desktop.png and mobile.png
+cargo html-snap test --screenshots -d mobile    # text snapshot and mobile.png
+```
+
+Each page is checked as in `cargo html-snap test`, and a screenshot of the whole page on each device is compared pixel by pixel with `tests/snapshots/<page>/desktop.png` and `mobile.png`, next to `page.snap`. Without `--screenshots`, no browser is used.
+
+| Option | |
+|---|---|
+| `--screenshots` | Also compare screenshots. Needs Chrome or Chromium |
+| `-d`, `--device <desktop\|mobile>` | Devices to compare. Default: both |
+
+The other options of `cargo html-snap test` work the same.
+
 ## Screenshot tests in Rust
 
 Add html-snap to your dev-dependencies:

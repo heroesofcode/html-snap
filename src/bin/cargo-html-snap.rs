@@ -1,5 +1,5 @@
-//! `cargo html-snap`: check pages against text snapshots, export screenshots,
-//! and review pending snapshots.
+//! `cargo html-snap`: check pages against text snapshots (and, optionally,
+//! screenshots), export screenshots, and review pending snapshots.
 
 use std::io::BufRead;
 use std::io::Write;
@@ -14,6 +14,7 @@ use clap::ValueEnum;
 use html_snap::Device;
 use html_snap::UpdateMode;
 use html_snap::check_html_snapshot;
+use html_snap::check_page_screenshot;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 use html_snap::screenshot;
@@ -37,6 +38,9 @@ struct Cli {
 enum Command {
 	/// Check HTML pages against their text snapshots (`page.snap`), no browser
 	/// and no test code needed. Fails if any page is new or changed.
+	///
+	/// With `--screenshots`, also compares a screenshot of each page with
+	/// `desktop.png` and `mobile.png`. That needs Chrome or Chromium.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: every `.html` file under the root.
@@ -50,6 +54,13 @@ enum Command {
 		/// Review the new and changed snapshots afterwards.
 		#[arg(long)]
 		review: bool,
+		/// Also compare screenshots of each page (`desktop.png`, `mobile.png`).
+		/// Needs Chrome or Chromium.
+		#[arg(long)]
+		screenshots: bool,
+		/// Devices for `--screenshots`. Default: desktop and mobile.
+		#[arg(long, short, value_enum, requires = "screenshots")]
+		device: Vec<DeviceArg>,
 	},
 	/// Save a full-page screenshot of HTML pages, to put in a README or send to
 	/// someone. Nothing is compared. Needs Chrome or Chromium.
@@ -104,6 +115,8 @@ fn main() -> Result<ExitCode> {
 			snapshots,
 			accept,
 			review,
+			screenshots,
+			device,
 		} => {
 			let mode = if *accept {
 				UpdateMode::Always
@@ -111,7 +124,13 @@ fn main() -> Result<ExitCode> {
 				UpdateMode::from_env()
 			};
 
-			let ok = test(&cli.root, paths, snapshots, mode)?;
+			let devices = if *screenshots {
+				devices(device)
+			} else {
+				Vec::new()
+			};
+
+			let ok = test(&cli.root, paths, snapshots, &devices, mode)?;
 
 			if *review && !ok {
 				let pending = find_pending(&cli.root)?;
@@ -141,8 +160,15 @@ fn main() -> Result<ExitCode> {
 	})
 }
 
-/// Checks every page; returns whether all of them matched.
-fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> Result<bool> {
+/// Checks every page, and its screenshot on each of `devices`; returns whether
+/// all of them matched.
+fn test(
+	root: &Path,
+	paths: &[PathBuf],
+	snapshots: &Path,
+	devices: &[Device],
+	mode: UpdateMode,
+) -> Result<bool> {
 	let snapshots = root.join(snapshots);
 	let pages = find_pages(root, paths, &snapshots)?;
 
@@ -163,6 +189,21 @@ fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> R
 				println!("FAIL  {}\n{msg}\n", page.display());
 			}
 		}
+
+		for &device in devices {
+			let png = screenshot(root.join(page), device).map_err(chrome_hint)?;
+
+			match check_page_screenshot(root, page, &snapshots, device, &png, mode) {
+				Ok(()) => {
+					passed += 1;
+					println!("ok    {} ({})", page.display(), device.name());
+				}
+				Err(msg) => {
+					failed += 1;
+					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name());
+				}
+			}
+		}
 	}
 
 	println!("\n{passed} passed, {failed} failed");
@@ -172,11 +213,7 @@ fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> R
 
 /// Saves `<out>/<page>-<device>.png` for every page and device.
 fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Result<()> {
-	let devices: Vec<Device> = if devices.is_empty() {
-		vec![Device::Desktop, Device::Mobile]
-	} else {
-		devices.iter().map(|&d| d.into()).collect()
-	};
+	let devices = self::devices(devices);
 
 	std::fs::create_dir_all(out)?;
 
@@ -184,11 +221,7 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 		let stem = page.file_stem().unwrap_or_default().to_string_lossy();
 
 		for &device in &devices {
-			let bytes = screenshot(root.join(page), device).map_err(|e| {
-				anyhow::anyhow!(
-					"{e}\n`png` needs Chrome or Chromium; set CHROME to its binary if it is not found"
-				)
-			})?;
+			let bytes = screenshot(root.join(page), device).map_err(chrome_hint)?;
 
 			let file = out.join(format!("{stem}-{}.png", device.name()));
 			std::fs::write(&file, bytes)?;
@@ -197,6 +230,22 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 	}
 
 	Ok(())
+}
+
+/// The chosen devices, or desktop and mobile if none was.
+fn devices(devices: &[DeviceArg]) -> Vec<Device> {
+	if devices.is_empty() {
+		vec![Device::Desktop, Device::Mobile]
+	} else {
+		devices.iter().map(|&d| d.into()).collect()
+	}
+}
+
+/// A screenshot error, with a hint for when Chrome is not found.
+fn chrome_hint(e: html_snap::Error) -> anyhow::Error {
+	anyhow::anyhow!(
+		"{e}\nScreenshots need Chrome or Chromium; set CHROME to its binary if it is not found"
+	)
 }
 
 /// HTML files to check, relative to `root`: the given files, the `.html`

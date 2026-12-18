@@ -83,6 +83,33 @@ pub fn screenshot(html_path: impl AsRef<Path>, device: Device) -> crate::Result<
 	render(html_path.as_ref(), device)
 }
 
+/// Compares a screenshot of a page (PNG bytes, from [`screenshot`]) with
+/// `<snapshots>/<page>/<device>.png`, the folder that also holds the page's
+/// text snapshot: `site/index.html` on mobile is
+/// `<snapshots>/site/index.html/mobile.png`. Used by
+/// `cargo html-snap test --screenshots`.
+///
+/// `html_path` is relative to `root`. Returns the failure message if the
+/// screenshot is new or changed; what is written depends on `mode`, as for
+/// [`assert_page_snapshot`].
+pub fn check_page_screenshot(
+	root: &Path,
+	html_path: &Path,
+	snapshots: &Path,
+	device: Device,
+	png: &[u8],
+	mode: UpdateMode,
+) -> Result<(), String> {
+	let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+	let file = root.join(html_path);
+	let file = file.canonicalize().unwrap_or(file);
+	let base = snapshots
+		.join(snapshot_subdir(&root, &file))
+		.join(device.name());
+
+	crate::visual::check(&base, png, &VisualSettings::default(), mode)
+}
+
 fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {
 	let browser = shared_browser()?;
 	let page = browser.open_on(&file_url(file)?, device)?;

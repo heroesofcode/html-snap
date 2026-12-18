@@ -10,6 +10,7 @@ Snapshot tests for HTML pages, written in Rust 🦀. If the page changes, the te
 - [Install](#install)
 - [Check pages: `cargo html-snap test`](#check-pages-cargo-html-snap-test)
 - [Take screenshots: `cargo html-snap png`](#take-screenshots-cargo-html-snap-png)
+- [Screenshot tests from the CLI: `cargo html-snap test --screenshots`](#screenshot-tests-from-the-cli-cargo-html-snap-test---screenshots)
 - [Screenshot tests in Rust: `assert_page_snapshot`](#screenshot-tests-in-rust-assert_page_snapshot)
 - [Review changes](#review-changes) · [see what broke](#see-what-broke)
 - [CI](#ci)
@@ -21,11 +22,11 @@ There are two kinds of snapshots:
 
 | | Text snapshot | Screenshot |
 |---|---|---|
-| Run with | `cargo html-snap test` | `cargo test` with `assert_page_snapshot` |
+| Run with | `cargo html-snap test` | `cargo html-snap test --screenshots`, or `cargo test` with `assert_page_snapshot` |
 | Stored as | `page.snap` | `desktop.png`, `mobile.png` |
 | Catches | changes to the markup, text, CSS and JS | anything that changes on screen |
 | Needs a browser | no | yes (Chrome or Chromium) |
-| Needs Rust test code | no, works for any project | yes |
+| Needs Rust test code | no, works for any project | no with `--screenshots`; yes with `assert_page_snapshot` |
 
 Each page gets its own folder, named after its path:
 
@@ -87,6 +88,24 @@ cargo html-snap png site/index.html -d mobile -o docs/
 ```
 
 This only saves the images, to put in a README or send to someone. Nothing is compared. It needs Chrome or Chromium.
+
+## Screenshot tests from the CLI: `cargo html-snap test --screenshots`
+
+No Rust test code needed, so it works in any project:
+
+```sh
+cargo html-snap test --screenshots              # text snapshot, desktop.png and mobile.png
+cargo html-snap test --screenshots -d mobile    # text snapshot and mobile.png
+```
+
+Each page is checked as in `cargo html-snap test`, and a screenshot of the whole page on each device is compared pixel by pixel with `tests/snapshots/<page>/desktop.png` and `mobile.png`, next to `page.snap`. Without `--screenshots`, no browser is used.
+
+| Option | |
+|---|---|
+| `--screenshots` | Also compare screenshots. Needs Chrome or Chromium |
+| `-d`, `--device <desktop\|mobile>` | Devices to compare. Default: both |
+
+The other options of `cargo html-snap test` work the same.
 
 ## Screenshot tests in Rust: `assert_page_snapshot`
 
@@ -155,7 +174,7 @@ To accept everything in one go, run `cargo html-snap test --accept`, or run the 
 
 ### See what broke
 
-When a screenshot test fails, open `desktop.diff.png` or `mobile.diff.png` to see what changed:
+When a screenshot check fails, open `desktop.diff.png` or `mobile.diff.png` to see what changed:
 
 ![Reference, failure and difference side by side: the "See plans" button became "See all our plans" and pushed "How it works" to the right](https://raw.githubusercontent.com/heroesofcode/html-snap/main/docs/public/diff-example.png)
 
@@ -185,11 +204,25 @@ If the page got taller or shorter, each title shows its screenshot's size, and t
   run: cargo html-snap test
 ```
 
-When `CI` is set, nothing is written: the check only fails.
+When `CI` is set, no snapshot is written: the check only fails. A changed screenshot still writes its `.diff.png`, so you can see what broke: upload it as an artifact.
+
+```yaml
+- name: Check HTML snapshots and screenshots
+  run: cargo html-snap test --screenshots
+
+- name: Upload diff images
+  if: failure()
+  uses: actions/upload-artifact@v4
+  with:
+    name: html-snap-diffs
+    path: tests/snapshots/**/*.diff.png
+```
+
+Screenshots depend on the system and its fonts: a `desktop.png` taken on macOS will not match one taken on Linux. Take the stored screenshots on the same kind of machine as CI, for example in the CI job itself or a Linux container. `ubuntu-latest` on GitHub Actions comes with Chrome.
 
 ## Requirements
 
-Chrome or Chromium is needed for `assert_page_snapshot` and `cargo html-snap png`. `cargo html-snap test` does not need it.
+Chrome or Chromium is needed for `assert_page_snapshot`, `cargo html-snap test --screenshots` and `cargo html-snap png`. `cargo html-snap test` without `--screenshots` does not need it.
 
 If Chrome is not found, set `CHROME` to its binary:
 

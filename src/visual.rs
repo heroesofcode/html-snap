@@ -212,14 +212,18 @@ pub(crate) fn check(
 	if mode == UpdateMode::New {
 		write_png(&pending, png).map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nWrote {}", pending.display()));
+	}
 
-		if let (Some(old), Some(diff)) = (&old, &diff) {
-			crate::panel::render(old, &new, diff)
-				.save(&diff_path)
-				.map_err(|e| e.to_string())?;
-			msg.push_str(&format!("\nDiff image: {}", diff_path.display()));
-		}
+	// Written even when nothing else is (on CI), to see what broke: it is not
+	// a snapshot, so it changes nothing that gets accepted.
+	if let (Some(old), Some(diff)) = (&old, &diff) {
+		crate::panel::render(old, &new, diff)
+			.save(&diff_path)
+			.map_err(|e| e.to_string())?;
+		msg.push_str(&format!("\nDiff image: {}", diff_path.display()));
+	}
 
+	if mode == UpdateMode::New {
 		msg.push_str("\nRun `cargo html-snap review` to accept or reject it.");
 	}
 
@@ -375,6 +379,12 @@ mod tests {
 		check(&base, &red, &settings, UpdateMode::Always).unwrap();
 		assert!(dir.path().join("mod__shot.png").exists());
 		check(&base, &red, &settings, UpdateMode::No).unwrap();
+
+		// On CI: only the diff image is written.
+		let err = check(&base, &blue, &settings, UpdateMode::No).unwrap_err();
+		assert!(err.contains("Diff image:"), "{err}");
+		assert!(!dir.path().join("mod__shot.png.new").exists());
+		assert!(dir.path().join("mod__shot.diff.png").exists());
 
 		check(&base, &blue, &settings, UpdateMode::New).unwrap_err();
 		assert!(dir.path().join("mod__shot.png.new").exists());
