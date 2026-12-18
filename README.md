@@ -14,7 +14,6 @@ Snapshot tests for HTML pages, written in Rust 🦀. If the page changes, the te
 - [Review changes](#review-changes) · [see what broke](#see-what-broke)
 - [CI](#ci)
 - [Requirements](#requirements)
-- [Development](#development)
 
 ## How it works
 
@@ -131,7 +130,7 @@ Then run `cargo test`. The page opens in headless Chrome, JavaScript runs, and a
 - For mobile, the page needs `<meta name="viewport" content="width=device-width, initial-scale=1">`, as on a real phone.
 - Screenshots depend on the system and its fonts. Take and compare them on the same kind of machine.
 
-A complete example, a landing page tested on desktop and mobile, is in [`examples/website`](examples/website).
+A complete example, a landing page tested on desktop and mobile, is in [`examples`](examples).
 
 ## Review changes
 
@@ -196,15 +195,6 @@ If Chrome is not found, set `CHROME` to its binary:
 
 ```sh
 CHROME="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" cargo test
-```
-
-## Development
-
-```sh
-mise test            # unit tests
-mise test-browser    # screenshot tests (need Chrome)
-mise lint
-mise fmt
 ```
 
 ## License
