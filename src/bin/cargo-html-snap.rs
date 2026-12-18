@@ -12,6 +12,7 @@ use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
 use html_snap::Device;
+use html_snap::SNAP_FILE;
 use html_snap::UpdateMode;
 use html_snap::check_html_snapshot;
 use html_snap::check_page_screenshot;
@@ -178,6 +179,10 @@ fn test(
 	let mut browser = None;
 
 	for page in &pages {
+		let dir = snapshot_dir(root, page, &snapshots);
+		// A pending text snapshot is removed when the page matches again: then
+		// the screenshots taken with it are stale too.
+		let text_was_pending = dir.join(format!("{SNAP_FILE}.new")).exists();
 		let text = check_html_snapshot(root, page, &snapshots, mode);
 
 		match &text {
@@ -188,10 +193,13 @@ fn test(
 		let mut page_ok = text.is_ok();
 
 		if page_ok && mode != UpdateMode::Always {
-			// Screenshots are only taken for a new or changed page. Any left
-			// pending are from a change since reverted: remove them, so a stale
-			// one is not accepted.
-			remove_pending_screenshots(&snapshot_dir(root, page, &snapshots));
+			// The change that took these screenshots was reverted: remove them,
+			// so a stale one is not accepted. Others pending (skipped in a
+			// review, or from `assert_page_snapshot`) are kept.
+			if text_was_pending {
+				remove_pending_screenshots(&dir);
+			}
+
 			passed += 1;
 
 			continue;
