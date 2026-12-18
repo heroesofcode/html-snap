@@ -21,7 +21,7 @@ To accept everything in one go, run `cargo html-snap test --accept`, or run the 
 
 ## See what broke
 
-When a screenshot test fails, open `desktop.diff.png` or `mobile.diff.png` to see what changed:
+When a page changes, open `desktop.diff.png` or `mobile.diff.png` to see what changed:
 
 ![Reference, failure and difference side by side: the See plans button became See all our plans and pushed How it works to the right](/diff-example.png)
 

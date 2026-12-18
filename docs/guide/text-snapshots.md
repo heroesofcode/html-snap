@@ -28,7 +28,27 @@ Each page is compared with `tests/snapshots/<page>/page.snap`. The snapshot hold
 |---|---|
 | `--accept` | Save new and changed snapshots and pass |
 | `--review` | Review new and changed snapshots right after |
+| `-d`, `--device <desktop\|mobile>` | Devices to take screenshots on. Default: both |
 | `--snapshots <dir>` | Where snapshots are stored. Default: `tests/snapshots` |
 | `--root <dir>` | Project root. Default: the current folder |
 
 `target`, `node_modules` and hidden folders are skipped. Remote stylesheets and scripts, and images, are not included.
+
+## Screenshots of what changed
+
+When a page is new or changed, `cargo html-snap test` also takes its screenshots, `desktop.png` and `mobile.png`, next to `page.snap`. When the page changed, they are compared with the stored ones and the [diff image](/guide/review#see-what-broke) shows what changed on screen:
+
+```
+FAIL  site/index.html
+html-snap: snapshot mismatch: tests/snapshots/site/index.html/page.snap
+...
+html-snap: visual snapshot mismatch: tests/snapshots/site/index.html/desktop.png
+6060 pixels differ (0.289%, allowed 0.000%)
+Changed region: x 473..806, y 387..438 (334x52 px)
+Diff image: tests/snapshots/site/index.html/desktop.diff.png
+```
+
+- Only `page.snap` decides whether the check passes. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
+- A page that did not change does not open the browser.
+- Screenshots need Chrome or Chromium. Without it, a warning is shown and only the text snapshots are checked.
+- `--accept` saves the screenshots of every page.

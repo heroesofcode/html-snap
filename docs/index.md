@@ -4,7 +4,7 @@ layout: home
 hero:
   name: html-snap
   text: Snapshot tests for HTML pages
-  tagline: If the page changes, the test fails. Text snapshots for any project, and desktop and mobile screenshots from Rust tests.
+  tagline: If the page changes, the test fails. Text snapshots for any project, with screenshots of what changed, and desktop and mobile screenshot tests in Rust.
   image:
     src: /logo.svg
     alt: html-snap
@@ -31,7 +31,7 @@ features:
     link: /guide/review
   - icon: ✅
     title: Ready for CI
-    details: Exits with code 1 when a page is new or changed and writes nothing when CI is set. Works in Rust projects and any other.
+    details: Exits with code 1 when a page is new or changed and writes no snapshot when CI is set, only the diff images. Works in Rust projects and any other.
     link: /guide/ci
 ---
 

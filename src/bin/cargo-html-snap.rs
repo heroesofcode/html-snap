@@ -1,5 +1,5 @@
-//! `cargo html-snap`: check pages against text snapshots, export screenshots,
-//! and review pending snapshots.
+//! `cargo html-snap`: check pages against text snapshots (with screenshots to
+//! see what changed), export screenshots, and review pending snapshots.
 
 use std::io::BufRead;
 use std::io::Write;
@@ -12,11 +12,14 @@ use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
 use html_snap::Device;
+use html_snap::SNAP_FILE;
 use html_snap::UpdateMode;
 use html_snap::check_html_snapshot;
+use html_snap::check_page_screenshot;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 use html_snap::screenshot;
+use html_snap::snapshot_dir;
 
 #[derive(Parser)]
 #[command(
@@ -35,8 +38,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-	/// Check HTML pages against their text snapshots (`page.snap`), no browser
-	/// and no test code needed. Fails if any page is new or changed.
+	/// Check HTML pages against their text snapshots (`page.snap`), no test
+	/// code needed. Fails if any page is new or changed.
+	///
+	/// When a page is new or changed, its screenshots (`desktop.png`,
+	/// `mobile.png`) are taken too, and a changed one gets a `.diff.png`, to see
+	/// what changed. They never fail the check. They need Chrome or Chromium;
+	/// without it, only the text snapshots are checked.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: every `.html` file under the root.
@@ -50,6 +58,9 @@ enum Command {
 		/// Review the new and changed snapshots afterwards.
 		#[arg(long)]
 		review: bool,
+		/// Devices to take screenshots on. Default: desktop and mobile.
+		#[arg(long, short, value_enum)]
+		device: Vec<DeviceArg>,
 	},
 	/// Save a full-page screenshot of HTML pages, to put in a README or send to
 	/// someone. Nothing is compared. Needs Chrome or Chromium.
@@ -104,6 +115,7 @@ fn main() -> Result<ExitCode> {
 			snapshots,
 			accept,
 			review,
+			device,
 		} => {
 			let mode = if *accept {
 				UpdateMode::Always
@@ -111,7 +123,7 @@ fn main() -> Result<ExitCode> {
 				UpdateMode::from_env()
 			};
 
-			let ok = test(&cli.root, paths, snapshots, mode)?;
+			let ok = test(&cli.root, paths, snapshots, &devices(device), mode)?;
 
 			if *review && !ok {
 				let pending = find_pending(&cli.root)?;
@@ -141,8 +153,18 @@ fn main() -> Result<ExitCode> {
 	})
 }
 
-/// Checks every page; returns whether all of them matched.
-fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> Result<bool> {
+/// Checks every page against its text snapshot; returns whether all of them
+/// matched. Only `page.snap` decides: the screenshots are there to see what
+/// changed, since they depend on the system and its fonts. They are taken when
+/// the text snapshot is new or changed, or with `--accept`, so a page that did
+/// not change never opens the browser.
+fn test(
+	root: &Path,
+	paths: &[PathBuf],
+	snapshots: &Path,
+	devices: &[Device],
+	mode: UpdateMode,
+) -> Result<bool> {
 	let snapshots = root.join(snapshots);
 	let pages = find_pages(root, paths, &snapshots)?;
 
@@ -151,17 +173,82 @@ fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> R
 	}
 
 	let (mut passed, mut failed) = (0, 0);
+	// Whether Chrome works: unknown until the first screenshot. If that one
+	// cannot be taken, Chrome is taken as not found and the check goes on with
+	// the text snapshots.
+	let mut browser = None;
 
 	for page in &pages {
-		match check_html_snapshot(root, page, &snapshots, mode) {
-			Ok(()) => {
-				passed += 1;
-				println!("ok    {}", page.display());
+		let dir = snapshot_dir(root, page, &snapshots);
+		// A pending text snapshot is removed when the page matches again: then
+		// the screenshots taken with it are stale too.
+		let text_was_pending = dir.join(format!("{SNAP_FILE}.new")).exists();
+		let text = check_html_snapshot(root, page, &snapshots, mode);
+
+		match &text {
+			Ok(()) => println!("ok    {}", page.display()),
+			Err(msg) => println!("FAIL  {}\n{msg}\n", page.display()),
+		}
+
+		let mut page_ok = text.is_ok();
+
+		if page_ok && mode != UpdateMode::Always {
+			// The change that took these screenshots was reverted: remove them,
+			// so a stale one is not accepted. Others pending (skipped in a
+			// review, or from `assert_page_snapshot`) are kept.
+			if text_was_pending {
+				remove_pending_screenshots(&dir);
+			} else {
+				remove_orphan_diffs(&dir);
 			}
-			Err(msg) => {
-				failed += 1;
-				println!("FAIL  {}\n{msg}\n", page.display());
+
+			passed += 1;
+
+			continue;
+		}
+
+		for &device in devices {
+			if browser == Some(false) {
+				break;
 			}
+
+			let png = match screenshot(root.join(page), device) {
+				Ok(png) => png,
+				Err(e) if browser.is_none() => {
+					eprintln!("warning: screenshots skipped: {}\n", chrome_hint(e));
+					browser = Some(false);
+
+					break;
+				}
+				Err(e) => {
+					eprintln!(
+						"warning: no {} screenshot of {}: {e}\n",
+						device.name(),
+						page.display()
+					);
+
+					continue;
+				}
+			};
+
+			browser = Some(true);
+
+			if let Err(msg) = check_page_screenshot(root, page, &snapshots, device, &png, mode) {
+				// With `Always` a changed screenshot is saved, so an error is a
+				// real one: the stored image could not be read or written.
+				if mode == UpdateMode::Always {
+					page_ok = false;
+					println!("FAIL  {} ({})\n{msg}\n", page.display(), device.name());
+				} else {
+					println!("{msg}\n");
+				}
+			}
+		}
+
+		if page_ok {
+			passed += 1;
+		} else {
+			failed += 1;
 		}
 	}
 
@@ -172,11 +259,7 @@ fn test(root: &Path, paths: &[PathBuf], snapshots: &Path, mode: UpdateMode) -> R
 
 /// Saves `<out>/<page>-<device>.png` for every page and device.
 fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Result<()> {
-	let devices: Vec<Device> = if devices.is_empty() {
-		vec![Device::Desktop, Device::Mobile]
-	} else {
-		devices.iter().map(|&d| d.into()).collect()
-	};
+	let devices = self::devices(devices);
 
 	std::fs::create_dir_all(out)?;
 
@@ -184,11 +267,7 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 		let stem = page.file_stem().unwrap_or_default().to_string_lossy();
 
 		for &device in &devices {
-			let bytes = screenshot(root.join(page), device).map_err(|e| {
-				anyhow::anyhow!(
-					"{e}\n`png` needs Chrome or Chromium; set CHROME to its binary if it is not found"
-				)
-			})?;
+			let bytes = screenshot(root.join(page), device).map_err(chrome_hint)?;
 
 			let file = out.join(format!("{stem}-{}.png", device.name()));
 			std::fs::write(&file, bytes)?;
@@ -197,6 +276,44 @@ fn png(root: &Path, paths: &[PathBuf], devices: &[DeviceArg], out: &Path) -> Res
 	}
 
 	Ok(())
+}
+
+/// Removes the screenshots pending in `dir`: `.png.new` and `.diff.png` files.
+fn remove_pending_screenshots(dir: &Path) {
+	for device in [Device::Desktop, Device::Mobile] {
+		let name = device.name();
+		let _ = std::fs::remove_file(dir.join(format!("{name}.png.new")));
+		let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
+	}
+}
+
+/// Removes `.diff.png` files with no `.png.new` next to them: those are
+/// written with `CI` set, where no pending screenshot is, and are stale once
+/// the page matches again.
+fn remove_orphan_diffs(dir: &Path) {
+	for device in [Device::Desktop, Device::Mobile] {
+		let name = device.name();
+
+		if !dir.join(format!("{name}.png.new")).exists() {
+			let _ = std::fs::remove_file(dir.join(format!("{name}.diff.png")));
+		}
+	}
+}
+
+/// The chosen devices, or desktop and mobile if none was.
+fn devices(devices: &[DeviceArg]) -> Vec<Device> {
+	if devices.is_empty() {
+		vec![Device::Desktop, Device::Mobile]
+	} else {
+		devices.iter().map(|&d| d.into()).collect()
+	}
+}
+
+/// A screenshot error, with a hint for when Chrome is not found.
+fn chrome_hint(e: html_snap::Error) -> anyhow::Error {
+	anyhow::anyhow!(
+		"{e}\nScreenshots need Chrome or Chromium; set CHROME to its binary if it is not found"
+	)
 }
 
 /// HTML files to check, relative to `root`: the given files, the `.html`
