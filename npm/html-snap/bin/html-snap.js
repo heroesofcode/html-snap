@@ -10,8 +10,8 @@ const packages = {
   "linux-arm64": "html-snap-linux-arm64/html-snap",
   "linux-x64": "html-snap-linux-x64/html-snap",
   // Windows on ARM runs x64 programs.
-  "win32-arm64": "html-snap-win32-x64/html-snap.exe",
-  "win32-x64": "html-snap-win32-x64/html-snap.exe",
+  "win32-arm64": "html-snap-windows-x64/html-snap.exe",
+  "win32-x64": "html-snap-windows-x64/html-snap.exe",
 };
 
 function fail(message) {

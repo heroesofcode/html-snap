@@ -167,7 +167,7 @@ jobs:
           - os: ubuntu-latest
             system: linux-x64
           - os: windows-latest
-            system: win32-x64
+            system: windows-x64
     runs-on: ${{ matrix.os }}
     permissions: {}
     defaults:
