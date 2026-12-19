@@ -15,8 +15,10 @@ use base64::Engine;
 use headless_chrome::LaunchOptions;
 use headless_chrome::Tab;
 use headless_chrome::browser::tab::RequestPausedDecision;
+use headless_chrome::browser::transport::Transport;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Fetch;
+use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
 use headless_chrome::protocol::cdp::Network;
 use headless_chrome::protocol::cdp::Page::AddScriptToEvaluateOnNewDocument;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshot;
@@ -150,13 +152,6 @@ const STABILIZE_CSS: &str = "*, *::before, *::after { \
 
 /// Stops the clock of a page: a function of the time, in milliseconds.
 const FIXED_DATE_JS: &str = include_str!("fixed_date.js");
-
-/// Fails the WebSockets to other sites, which are not requests that can be
-/// intercepted: a function of the only host allowed. Port 9 is always refused.
-const OFFLINE_JS: &str = "(host => { window.WebSocket = new Proxy(WebSocket, { \
-    construct: (target, [url, ...rest], self) => { \
-    const other = URL.canParse(url, location.href) && new URL(url, location.href).host !== host; \
-    return Reflect.construct(target, [other ? 'ws://127.0.0.1:9' : url, ...rest], self); } }); })";
 
 /// What a page served at a URL sees of the world.
 #[derive(Debug, Clone, Default)]
@@ -450,27 +445,80 @@ impl Page {
 
 		if world.offline {
 			let site = url.origin();
-			let host = &url[url::Position::BeforeHost..url::Position::AfterPort];
-			run_first(format!("{OFFLINE_JS}({host:?})"))?;
+			// Requests are stopped one by one. WebSockets are not requests: they are
+			// left to the browser, with a policy that workers follow too.
+			let policy = format!(
+				"connect-src 'self' data: blob: {}://{}",
+				if url.scheme() == "https" { "wss" } else { "ws" },
+				&url[url::Position::BeforeHost..url::Position::AfterPort]
+			);
 
 			tab
 				.enable_request_interception(Arc::new(
-					move |_, _, event: Fetch::events::RequestPausedEvent| {
-						let allowed = Url::parse(&event.params.request.url)
+					move |transport: Arc<Transport>, session, event: RequestPausedEvent| {
+						let params = event.params;
+
+						if let Some(status) = params.response_status_code {
+							if !(300..400).contains(&status) {
+								let mut headers = params.response_headers.unwrap_or_default();
+								headers.push(Fetch::HeaderEntry {
+									name: "Content-Security-Policy".to_string(),
+									value: policy.clone(),
+								});
+								// `Continue` below then has nothing left to do: it cannot
+								// change the headers.
+								let _ = transport.call_method_on_target(
+									session,
+									Fetch::ContinueResponse {
+										request_id: params.request_id,
+										response_code: Some(status),
+										response_phrase: None,
+										response_headers: Some(headers),
+										binary_response_headers: None,
+									},
+								);
+							}
+
+							return RequestPausedDecision::Continue(None);
+						}
+
+						let allowed = Url::parse(&params.request.url)
 							.is_ok_and(|url| !matches!(url.scheme(), "http" | "https") || url.origin() == site);
 
 						if allowed {
 							RequestPausedDecision::Continue(None)
 						} else {
 							RequestPausedDecision::Fail(Fetch::FailRequest {
-								request_id: event.params.request_id,
+								request_id: params.request_id,
 								error_reason: Network::ErrorReason::InternetDisconnected,
 							})
 						}
 					},
 				))
 				.map_err(err)?;
-			tab.enable_fetch(None, None).map_err(err)?;
+
+			let pattern = |stage, resource_type| Fetch::RequestPattern {
+				url_pattern: None,
+				resource_Type: resource_type,
+				request_stage: Some(stage),
+			};
+			// Pages, and the scripts of workers, which are of one of the other types.
+			let patterns = [
+				pattern(Fetch::RequestStage::Request, None),
+				pattern(
+					Fetch::RequestStage::Response,
+					Some(Network::ResourceType::Document),
+				),
+				pattern(
+					Fetch::RequestStage::Response,
+					Some(Network::ResourceType::Script),
+				),
+				pattern(
+					Fetch::RequestStage::Response,
+					Some(Network::ResourceType::Other),
+				),
+			];
+			tab.enable_fetch(Some(&patterns), None).map_err(err)?;
 		}
 
 		Ok(())

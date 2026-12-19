@@ -158,7 +158,14 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				}
 
 				let tally = if scenario.is_empty() {
-					test(&cli.root, paths, snapshots, &devices, mode)?
+					test(
+						&cli.root,
+						paths,
+						snapshots,
+						&devices,
+						mode,
+						scenarios.is_empty(),
+					)?
 				} else {
 					Tally::default()
 				};
@@ -268,18 +275,19 @@ fn checker(config: &Config, ignore: &[String]) -> Result<UrlChecker> {
 /// Checks every page against its text snapshot. Only `page.snap` decides: the screenshots are there to see what
 /// changed, since they depend on the system and its fonts. They are taken when
 /// the text snapshot is new or changed, or with `--accept`, so a page that did
-/// not change never opens the browser.
+/// not change never opens the browser. Finding no page is a mistake if `required`.
 fn test(
 	root: &Path,
 	paths: &[PathBuf],
 	snapshots: &Path,
 	devices: &[Device],
 	mode: UpdateMode,
+	required: bool,
 ) -> Result<Tally> {
 	let snapshots = root.join(snapshots);
 	let pages = find_pages(root, paths, &snapshots)?;
 
-	if pages.is_empty() {
+	if pages.is_empty() && required {
 		anyhow::bail!("no .html files found");
 	}
 
@@ -366,7 +374,10 @@ fn file_scenarios(root: &Path, names: &[String], config: &Config) -> Result<Vec<
 	for scenario in &scenarios {
 		let url = url::Url::parse(&scenario.url)?;
 
-		if server::find_file(root, url.path()).is_none() {
+		// The server redirects `/blog` to `/blog/`.
+		if server::find_file(root, url.path()).is_none()
+			&& server::find_file(root, &format!("{}/", url.path())).is_none()
+		{
 			anyhow::bail!(
 				"the page of scenario {:?} is not a file of the project: {}. If it is served by an app, set `url` in html-snap.toml",
 				scenario.name,
@@ -395,6 +406,11 @@ fn scenarios(start: &str, all: bool, names: &[String], config: &Config) -> Resul
 			let url = url::Url::parse(start)
 				.and_then(|start| start.join(&s.page))
 				.with_context(|| format!("invalid page {} of {start}", s.page))?;
+
+			// `//example.com` is another site.
+			if url.origin() != url::Url::parse(start)?.origin() {
+				anyhow::bail!("`page` of scenario {:?} must be a path: {}", s.name, s.page);
+			}
 
 			Ok(Scenario {
 				name: s.name.clone(),

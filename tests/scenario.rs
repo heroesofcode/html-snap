@@ -357,6 +357,20 @@ fn checks_files_of_the_project() {
 	let (ok, text) = run(root, &["--scenario", "go"]);
 	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
 
+	scenario("/site");
+	let (ok, text) = run(root, &["--scenario", "go"]);
+	assert!(!ok && text.contains("-source: /site/"), "{text}");
+
+	scenario("//example.com/site/index.html");
+	let (ok, text) = run(root, &[]);
+	assert!(!ok && text.contains("must be a path"), "{text}");
+
+	// Only scenarios: there is no `.html` file.
+	std::fs::rename(root.join("site/index.html"), root.join("site/home.htm")).unwrap();
+	scenario("/site/home.htm");
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+
 	scenario("/site/nope.html");
 	let (ok, text) = run(root, &[]);
 	assert!(
@@ -415,10 +429,16 @@ fn blocks_other_sites() {
 	});
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
+	let ws = api.replace("http:", "ws:");
 	std::fs::write(root.join("data.txt"), "here").unwrap();
 	std::fs::write(
 		root.join("worker.js"),
-		format!("fetch('{api}/worker', {{ mode: 'no-cors' }}).then(() => postMessage('reached'), () => postMessage('blocked'))"),
+		format!(
+			"const socket = new Promise(done => {{ const s = new WebSocket('{ws}/d');\
+			 s.onopen = () => done('reached'); s.onerror = () => done('blocked'); }});\
+			 fetch('{api}/worker', {{ mode: 'no-cors' }}).then(() => 'reached', () => 'blocked')\
+			 .then(async got => postMessage(got + ' ' + await socket))"
+		),
 	)
 	.unwrap();
 	std::fs::write(
@@ -427,11 +447,11 @@ fn blocks_other_sites() {
 			"<p id=out></p><script>other = 'blocked'</script><script src='{api}/a.js'></script><script>\
 			 const get = url => fetch(url, {{ mode: 'no-cors' }}).then(r => r.text(), () => 'blocked');\
 			 const socket = url => new Promise(done => {{ const s = new WebSocket(url);\
-			 s.onopen = () => done('reached'); s.onclose = () => done('blocked'); }});\
-			 const worker = new Promise(done => new Worker('worker.js').onmessage = e => done(e.data));\
+			 s.onopen = () => done('reached'); s.onerror = () => done('blocked'); }});\
+			 const worker = url => new Promise(done => new Worker(url).onmessage = e => done(e.data));\
+			 const blob = async url => URL.createObjectURL(await (await fetch(url)).blob());\
 			 (async () => out.textContent = [other, await get('{api}/b'), await socket('{ws}/c'),\
-			 await worker, await get('data.txt'), await get('data:,inline')].join(' '))()</script>",
-			ws = api.replace("http:", "ws:")
+			 await worker('worker.js'), await worker(await blob('worker.js')), await get('data.txt'), await get('data:,inline')].join(' '))()</script>"
 		),
 	)
 	.unwrap();
@@ -453,12 +473,12 @@ fn blocks_other_sites() {
 
 	let snap = check(true);
 	assert!(
-		snap.contains("blocked blocked blocked blocked here inline"),
+		snap.contains("blocked blocked blocked blocked blocked blocked blocked here inline"),
 		"{snap}"
 	);
 	assert_eq!(asked.load(Ordering::SeqCst), 0);
 
 	let snap = check(false);
 	assert!(snap.contains("reached"), "{snap}");
-	assert!(asked.load(Ordering::SeqCst) >= 4);
+	assert!(asked.load(Ordering::SeqCst) >= 7);
 }
