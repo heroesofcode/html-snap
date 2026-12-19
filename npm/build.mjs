@@ -35,7 +35,8 @@ main.version = version;
 main.optionalDependencies = {};
 
 for (const { target, os, cpu } of SYSTEMS) {
-  const name = `html-snap-${os}-${cpu[0]}`;
+  // npm takes `html-snap-win32-x64` for spam.
+  const name = `html-snap-${os === "win32" ? "windows" : os}-${cpu[0]}`;
   const folder = join(dist, name);
   const executable = os === "win32" ? "html-snap.exe" : "html-snap";
   mkdirSync(folder, { recursive: true });
