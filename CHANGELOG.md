@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [0.6.0](https://github.com/heroesofcode/html-snap/compare/v0.5.0...v0.6.0) - 2026-12-19
+
+### Features
+
+- scenarios in files, with a fixed date and offline ([#43](https://github.com/heroesofcode/html-snap/pull/43))
+
 ## [0.5.0](https://github.com/heroesofcode/html-snap/compare/v0.4.0...v0.5.0) - 2026-12-18
 
 ### Features
