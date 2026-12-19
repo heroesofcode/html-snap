@@ -111,7 +111,7 @@ fn mistakes_are_explained() {
 
 	for (args, expected) in [
 		(&["--crawl"][..], "needs the address"),
-		(&["--ignore", "time"], "needs the address"),
+		(&["--ignore", "time"], "for scenarios"),
 		(&["--max-pages", "3", "--url", "http://x/"], "--crawl"),
 	] {
 		let (ok, text) = run(dir.path(), args);

@@ -626,6 +626,7 @@ dependencies = [
  "ego-tree",
  "headless_chrome",
  "image",
+ "percent-encoding",
  "scraper",
  "serde",
  "similar",

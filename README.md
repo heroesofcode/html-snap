@@ -34,7 +34,18 @@ cargo html-snap test --url http://localhost:8000/login/    # one page
 cargo html-snap test --url http://localhost:8000 --crawl   # the whole site, following its links
 ```
 
-See the [guide](https://heroesofcode.github.io/html-snap/guide/urls). To check the error of a form or an open menu, write a [scenario](https://heroesofcode.github.io/html-snap/guide/scenarios).
+See the [guide](https://heroesofcode.github.io/html-snap/guide/urls).
+
+## After a click or a form
+
+To check the error of a form or an open menu, write a [scenario](https://heroesofcode.github.io/html-snap/guide/scenarios) in `html-snap.toml`. It works with files and with a URL:
+
+```toml
+[[scenario]]
+name = "login-error"
+page = "/site/login.html"
+steps = [{ click = "button" }, { wait-for = ".error" }]
+```
 
 ## In Rust tests
 

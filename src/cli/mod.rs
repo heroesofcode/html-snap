@@ -3,6 +3,7 @@
 
 mod config;
 mod crawl;
+mod server;
 
 use std::io::BufRead;
 use std::io::Write;
@@ -56,7 +57,7 @@ enum Command {
 	/// browser; without one, only the text snapshots are checked.
 	///
 	/// With a `url` in `html-snap.toml`, at the root, the pages of that site are
-	/// checked instead of files.
+	/// checked instead of files. Its scenarios are checked too.
 	Test {
 		/// HTML files or folders to check (folders are searched for `.html`
 		/// files). Default: the site in `html-snap.toml`, or else every `.html`
@@ -76,7 +77,7 @@ enum Command {
 		#[arg(long, value_name = "NAME", conflicts_with_all = ["paths", "crawl", "max_pages"])]
 		scenario: Vec<String>,
 		/// CSS selector of elements to leave out of the snapshots of `--url`
-		/// pages, such as dates. Repeat it for more.
+		/// pages and scenarios, such as dates. Repeat it for more.
 		#[arg(long, value_name = "SELECTOR", conflicts_with = "paths")]
 		ignore: Vec<String>,
 		/// Where snapshots are stored, relative to the root.
@@ -144,21 +145,40 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				Config::default()
 			};
 			let ok = if url.is_empty() && config.url.is_none() {
-				if *crawl
-					|| max_pages.is_some()
-					|| !ignore.is_empty()
-					|| !scenario.is_empty()
-					|| !config.scenarios.is_empty()
-				{
+				if *crawl || max_pages.is_some() {
 					anyhow::bail!(
-						"--crawl, --max-pages, --ignore and scenarios check a site, which needs the address: --url, or `url` in html-snap.toml"
+						"--crawl and --max-pages check a site, which needs the address: --url, or `url` in html-snap.toml"
 					);
 				}
 
-				test(&cli.root, paths, snapshots, &devices, mode)?
+				let scenarios = file_scenarios(&cli.root, scenario, &config)?;
+
+				if !ignore.is_empty() && scenarios.is_empty() {
+					anyhow::bail!("--ignore is for pages served at a URL and for scenarios");
+				}
+
+				let tally = if scenario.is_empty() {
+					test(&cli.root, paths, snapshots, &devices, mode)?
+				} else {
+					Tally::default()
+				};
+
+				if scenarios.is_empty() {
+					tally.finish()
+				} else {
+					test_site(
+						&checker(&config, ignore)?,
+						&cli.root.join(snapshots),
+						Pages::new(&[], None)?,
+						&scenarios,
+						&devices,
+						mode,
+						tally,
+					)
+				}
 			} else {
-				let ignore: Vec<_> = config.ignore.iter().chain(ignore).cloned().collect();
 				let scenarios = site_scenarios(url, *crawl, scenario, &config)?;
+				let checker = checker(&config, ignore)?;
 				let pages = if scenario.is_empty() {
 					site_pages(url, *crawl, *max_pages, config)?
 				} else {
@@ -166,13 +186,14 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				};
 
 				test_site(
+					&checker,
 					&cli.root.join(snapshots),
 					pages,
 					&scenarios,
-					&ignore,
 					&devices,
 					mode,
-				)?
+					Tally::default(),
+				)
 			};
 
 			if *review && !ok {
@@ -204,8 +225,47 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 	})
 }
 
-/// Checks every page against its text snapshot; returns whether all of them
-/// matched. Only `page.snap` decides: the screenshots are there to see what
+/// How many pages passed and failed.
+#[derive(Default)]
+struct Tally {
+	passed: usize,
+	failed: usize,
+}
+
+impl Tally {
+	fn add(&mut self, passed: bool) {
+		if passed {
+			self.passed += 1;
+		} else {
+			self.failed += 1;
+		}
+	}
+
+	/// Prints the total; returns whether every page passed.
+	fn finish(&self) -> bool {
+		println!("\n{} passed, {} failed", self.passed, self.failed);
+
+		self.failed == 0
+	}
+}
+
+/// What checks the pages in the browser, as `html-snap.toml` says.
+fn checker(config: &Config, ignore: &[String]) -> Result<UrlChecker> {
+	let ignore: Vec<_> = config.ignore.iter().chain(ignore).cloned().collect();
+	let mut checker = UrlChecker::new(&ignore).map_err(anyhow::Error::msg)?;
+
+	if let Some(date) = config.date()? {
+		checker = checker.fixed_date(date);
+	}
+
+	if config.offline {
+		checker = checker.offline();
+	}
+
+	Ok(checker)
+}
+
+/// Checks every page against its text snapshot. Only `page.snap` decides: the screenshots are there to see what
 /// changed, since they depend on the system and its fonts. They are taken when
 /// the text snapshot is new or changed, or with `--accept`, so a page that did
 /// not change never opens the browser.
@@ -215,7 +275,7 @@ fn test(
 	snapshots: &Path,
 	devices: &[Device],
 	mode: UpdateMode,
-) -> Result<bool> {
+) -> Result<Tally> {
 	let snapshots = root.join(snapshots);
 	let pages = find_pages(root, paths, &snapshots)?;
 
@@ -223,7 +283,7 @@ fn test(
 		anyhow::bail!("no .html files found");
 	}
 
-	let (mut passed, mut failed) = (0, 0);
+	let mut tally = Tally::default();
 	// Emptied when the browser cannot be started (none was found): the check
 	// goes on with the text snapshots.
 	let mut devices = devices;
@@ -235,16 +295,10 @@ fn test(
 			devices = &[];
 		}
 
-		if report(&page.display().to_string(), &check) {
-			passed += 1;
-		} else {
-			failed += 1;
-		}
+		tally.add(report(&page.display().to_string(), &check));
 	}
 
-	println!("\n{passed} passed, {failed} failed");
-
-	Ok(failed == 0)
+	Ok(tally)
 }
 
 /// The pages to check of a site. `--url` alone is just those pages; with
@@ -294,21 +348,50 @@ fn site_scenarios(
 	names: &[String],
 	config: &Config,
 ) -> Result<Vec<Scenario>> {
+	let start = urls.first().or(config.url.as_ref());
+	let start = start.context("scenarios need the address of the site")?;
+
+	scenarios(start, crawl || urls.is_empty(), names, config)
+}
+
+/// The scenarios to check when the pages are files: the ones in `names`, or all
+/// of them. Serves the files of the project for them.
+fn file_scenarios(root: &Path, names: &[String], config: &Config) -> Result<Vec<Scenario>> {
+	if names.is_empty() && config.scenarios.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let scenarios = scenarios(&server::serve(root)?, true, names, config)?;
+
+	for scenario in &scenarios {
+		let url = url::Url::parse(&scenario.url)?;
+
+		if server::find_file(root, url.path()).is_none() {
+			anyhow::bail!(
+				"the page of scenario {:?} is not a file of the project: {}. If it is served by an app, set `url` in html-snap.toml",
+				scenario.name,
+				url.path()
+			);
+		}
+	}
+
+	Ok(scenarios)
+}
+
+/// The scenarios in `names`, or all of them if there are no names and `all` is
+/// set, with their pages at the site of `start`.
+fn scenarios(start: &str, all: bool, names: &[String], config: &Config) -> Result<Vec<Scenario>> {
 	for name in names {
 		if !config.scenarios.iter().any(|s| s.name == *name) {
 			anyhow::bail!("there is no scenario {name:?} in html-snap.toml");
 		}
 	}
 
-	let whole = crawl || urls.is_empty();
-	let start = urls.first().or(config.url.as_ref());
-
 	config
 		.scenarios
 		.iter()
-		.filter(|s| names.contains(&s.name) || (names.is_empty() && whole))
+		.filter(|s| names.contains(&s.name) || (names.is_empty() && all))
 		.map(|s| {
-			let start = start.context("scenarios need the address of the site")?;
 			let url = url::Url::parse(start)
 				.and_then(|start| start.join(&s.page))
 				.with_context(|| format!("invalid page {} of {start}", s.page))?;
@@ -322,46 +405,36 @@ fn site_scenarios(
 		.collect()
 }
 
-/// Checks pages served at a URL; returns whether all of them matched.
+/// Checks pages served at a URL, and prints the total with the ones already in
+/// `tally`; returns whether all of them matched.
 fn test_site(
+	checker: &UrlChecker,
 	snapshots: &Path,
 	mut pages: Pages,
 	scenarios: &[Scenario],
-	ignore: &[String],
 	devices: &[Device],
 	mode: UpdateMode,
-) -> Result<bool> {
-	let checker = UrlChecker::new(ignore).map_err(anyhow::Error::msg)?;
-	let (mut passed, mut failed) = (0, 0);
-
+	mut tally: Tally,
+) -> bool {
 	while let Some(url) = pages.next() {
 		let check = checker.check(url.as_str(), snapshots, devices, mode);
 		pages.add_links(&url, &check.links, snapshots);
 
-		if report(url.as_str(), &check.page) {
-			passed += 1;
-		} else {
-			failed += 1;
-		}
+		tally.add(report(url.as_str(), &check.page));
 	}
 
 	for scenario in scenarios {
 		let check = checker.check_scenario(scenario, snapshots, devices, mode);
-
-		if report(&format!("scenario {}", scenario.name), &check) {
-			passed += 1;
-		} else {
-			failed += 1;
-		}
+		tally.add(report(&format!("scenario {}", scenario.name), &check));
 	}
 
-	println!("\n{passed} passed, {failed} failed");
+	let ok = tally.finish();
 
 	for note in pages.notes() {
 		println!("note: {note}");
 	}
 
-	Ok(failed == 0)
+	ok
 }
 
 /// Prints what was found for a page; returns whether it passed.
