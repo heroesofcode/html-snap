@@ -7,8 +7,7 @@ mod server;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 /// A form answered by the server, and one drawn by JavaScript the way React
 /// does it: it only knows what `input` events told it.
@@ -420,10 +419,10 @@ fn stops_the_clock() {
 #[test]
 #[ignore = "needs a browser"]
 fn blocks_other_sites() {
-	let asked = Arc::new(AtomicUsize::new(0));
-	let count = Arc::clone(&asked);
-	let api = server::serve(move |_| {
-		count.fetch_add(1, Ordering::SeqCst);
+	let asked = Arc::new(Mutex::new(Vec::new()));
+	let paths = Arc::clone(&asked);
+	let api = server::serve(move |path| {
+		paths.lock().unwrap().push(path.to_string());
 
 		("200 OK", "text/javascript", "other = 'reached'".to_string())
 	});
@@ -476,9 +475,10 @@ fn blocks_other_sites() {
 		snap.contains("blocked blocked blocked blocked blocked blocked blocked here inline"),
 		"{snap}"
 	);
-	assert_eq!(asked.load(Ordering::SeqCst), 0);
+	assert_eq!(*asked.lock().unwrap(), [""; 0]);
 
 	let snap = check(false);
 	assert!(snap.contains("reached"), "{snap}");
-	assert!(asked.load(Ordering::SeqCst) >= 7);
+	let asked = asked.lock().unwrap();
+	assert!(asked.len() >= 7, "{asked:?}");
 }

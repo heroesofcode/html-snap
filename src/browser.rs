@@ -153,6 +153,24 @@ const STABILIZE_CSS: &str = "*, *::before, *::after { \
 /// Stops the clock of a page: a function of the time, in milliseconds.
 const FIXED_DATE_JS: &str = include_str!("fixed_date.js");
 
+/// Only lets a page, and its workers, connect to its own site. Requests are also
+/// stopped one by one, but WebSockets are not requests.
+const OFFLINE_POLICY: &str = "connect-src 'self' data: blob:";
+
+/// Applies a policy to a page before anything in it runs: a function of the
+/// policy. It stays after the `<meta>` is removed, and workers made from a blob
+/// have it too.
+const POLICY_JS: &str = "(policy => { \
+    const html = document.documentElement; \
+    const root = html || document.appendChild(document.createElement('html')); \
+    const head = root.appendChild(document.createElement('head')); \
+    const meta = document.createElement('meta'); \
+    meta.httpEquiv = 'Content-Security-Policy'; \
+    meta.content = policy; \
+    head.append(meta); \
+    head.remove(); \
+    if (!html) root.remove(); })";
+
 /// What a page served at a URL sees of the world.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct World {
@@ -445,41 +463,50 @@ impl Page {
 
 		if world.offline {
 			let site = url.origin();
-			// Requests are stopped one by one. WebSockets are not requests: they are
-			// left to the browser, with a policy that workers follow too.
-			let policy = format!(
-				"connect-src 'self' data: blob: {}://{}",
-				if url.scheme() == "https" { "wss" } else { "ws" },
-				&url[url::Position::BeforeHost..url::Position::AfterPort]
-			);
+			run_first(format!("{POLICY_JS}({OFFLINE_POLICY:?})"))?;
 
 			tab
 				.enable_request_interception(Arc::new(
 					move |transport: Arc<Transport>, session, event: RequestPausedEvent| {
 						let params = event.params;
 
+						let fail = |request_id| {
+							RequestPausedDecision::Fail(Fetch::FailRequest {
+								request_id,
+								error_reason: Network::ErrorReason::InternetDisconnected,
+							})
+						};
+
+						// A worker follows the policy its script came with.
 						if let Some(status) = params.response_status_code {
-							if !(300..400).contains(&status) {
-								let mut headers = params.response_headers.unwrap_or_default();
-								headers.push(Fetch::HeaderEntry {
-									name: "Content-Security-Policy".to_string(),
-									value: policy.clone(),
-								});
-								// `Continue` below then has nothing left to do: it cannot
-								// change the headers.
-								let _ = transport.call_method_on_target(
-									session,
-									Fetch::ContinueResponse {
-										request_id: params.request_id,
-										response_code: Some(status),
-										response_phrase: None,
-										response_headers: Some(headers),
-										binary_response_headers: None,
-									},
-								);
+							if (300..400).contains(&status) {
+								return RequestPausedDecision::Continue(None);
 							}
 
-							return RequestPausedDecision::Continue(None);
+							let Some(mut headers) = params.response_headers else {
+								return fail(params.request_id);
+							};
+							headers.push(Fetch::HeaderEntry {
+								name: "Content-Security-Policy".to_string(),
+								value: OFFLINE_POLICY.to_string(),
+							});
+							let sent = transport.call_method_on_target(
+								session,
+								Fetch::ContinueResponse {
+									request_id: params.request_id.clone(),
+									response_code: Some(status),
+									response_phrase: None,
+									response_headers: Some(headers),
+									binary_response_headers: None,
+								},
+							);
+
+							return match sent {
+								// Already answered: this one has nothing left to do, but
+								// there is no decision that changes the headers.
+								Ok(_) => RequestPausedDecision::Continue(None),
+								Err(_) => fail(params.request_id),
+							};
 						}
 
 						let allowed = Url::parse(&params.request.url)
@@ -488,10 +515,7 @@ impl Page {
 						if allowed {
 							RequestPausedDecision::Continue(None)
 						} else {
-							RequestPausedDecision::Fail(Fetch::FailRequest {
-								request_id: params.request_id,
-								error_reason: Network::ErrorReason::InternetDisconnected,
-							})
+							fail(params.request_id)
 						}
 					},
 				))
@@ -502,13 +526,9 @@ impl Page {
 				resource_Type: resource_type,
 				request_stage: Some(stage),
 			};
-			// Pages, and the scripts of workers, which are of one of the other types.
+			// The scripts of workers are of one of these types.
 			let patterns = [
 				pattern(Fetch::RequestStage::Request, None),
-				pattern(
-					Fetch::RequestStage::Response,
-					Some(Network::ResourceType::Document),
-				),
 				pattern(
 					Fetch::RequestStage::Response,
 					Some(Network::ResourceType::Script),
