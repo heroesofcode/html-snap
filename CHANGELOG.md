@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented here.
 
+## [0.6.0](https://github.com/heroesofcode/html-snap/compare/v0.5.0...v0.6.0) - 2026-12-19
+
+html-snap 0.6.0 runs [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) on the `.html` files of your project, with no server to start. It also adds two settings, `date` and `offline`, for pages that show today's date or load data from an API.
+
+### Added
+
+- **Scenarios in files:** without `url` in `html-snap.toml`, the `page` of a scenario is a file, from the root of the project. Before, scenarios only worked on a site that was already being served. html-snap now serves the project to the browser while it runs, only to your computer and without hidden files such as `.env`:
+  ```toml
+  [[scenario]]
+  name = "login-error"
+  page = "/site/login.html"
+  steps = [
+    { click = "button" },
+    { wait-for = ".error" },
+  ]
+  ```
+  `html-snap test` checks the `.html` files and the scenarios together, and `--scenario login-error` checks only that one. If the file does not exist, the error says which scenario is wrong. Scenarios need a Chromium-based browser. ([#43](https://github.com/heroesofcode/html-snap/pull/43))
+- **`date` setting:** stops the clock of the pages at a fixed time and puts them in UTC, so a page with today's date has the same snapshot every day, on any computer:
+  ```toml
+  date = "2026-06-10T12:00:00Z"
+  ```
+  Timers still run, but code that waits for the clock to move, such as `debounce` of lodash, never finishes waiting. Web workers still see the real time. ([#43](https://github.com/heroesofcode/html-snap/pull/43))
+- **`offline` setting:** with `offline = true`, a page only reaches its own site. Requests to APIs, fonts and scripts of other sites fail, and so do WebSockets, also inside web workers. An API at another port counts as another site. ([#43](https://github.com/heroesofcode/html-snap/pull/43))
+- **`UrlChecker::fixed_date` and `UrlChecker::offline`:** the same two settings, for those who use html-snap as a Rust library. ([#43](https://github.com/heroesofcode/html-snap/pull/43))
+
+`date` and `offline` apply to scenarios and to pages served at a URL, such as Django and React apps. They do not change how `.html` files are checked without a scenario.
+
+### Changed
+
+- **`--ignore` without a URL:** `--ignore`, and `ignore` in `html-snap.toml`, now also work on scenarios in files. ([#43](https://github.com/heroesofcode/html-snap/pull/43))
+
+**Full Changelog**: https://github.com/heroesofcode/html-snap/compare/v0.5.0...v0.6.0
+
 ## [0.5.0](https://github.com/heroesofcode/html-snap/compare/v0.4.0...v0.5.0) - 2026-12-18
 
 ### Features
