@@ -33,6 +33,7 @@ clap = { version = "4.6.10", features = ["derive"], optional = true }
 ego-tree = "0.11.1"
 headless_chrome = "1.0.22"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+percent-encoding = { version = "2.3.2", optional = true }
 scraper = "0.29"
 serde = { version = "1.0.230", features = ["derive"], optional = true }
 similar = "3"
@@ -46,7 +47,7 @@ winreg = "0.56"
 [features]
 default = []
 # `cargo html-snap` CLI to review pending screenshots.
-cli = ["dep:clap", "dep:anyhow", "dep:serde", "dep:toml"]
+cli = ["dep:clap", "dep:anyhow", "dep:percent-encoding", "dep:serde", "dep:toml"]
 
 [dev-dependencies]
 tempfile = "3.27.0"

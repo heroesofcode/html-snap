@@ -35,6 +35,7 @@ ignore = ["time"]
 | `pages` | Pages to check that no link leads to: an error page, or one opened by a button |
 | `skip` | Links not to follow, with everything under them. `*` is any one part of the path. Write routes with a hash in full: `/#/logout` |
 | `ignore` | Elements to leave out of the snapshots, [as `--ignore`](#what-changes-every-time) |
+| `date`, `offline` | Stop the clock and block other sites: [the same every day](/guide/scenarios#the-same-every-day) |
 | `max-pages` | Most pages to check. Default: 100 |
 | `crawl` | `false` to check only `url` and `pages` |
 
@@ -76,10 +77,10 @@ These are replaced by a placeholder, so they never fail the check:
 - hashes in file names: `index-BsX3kLmP.js` is `index-[hash].js`;
 - the address of the server.
 
-For anything else, such as dates, use `--ignore` with a CSS selector. The element stays in the snapshot without its content and attributes, and is hidden in the screenshots:
+For dates, [stop the clock](/guide/scenarios#the-same-every-day). For anything else, use `--ignore` with a CSS selector. The element stays in the snapshot without its content and attributes, and is hidden in the screenshots:
 
 ```sh
-cargo html-snap test --url http://localhost:8000/ --ignore time --ignore ".random-banner"
+cargo html-snap test --url http://localhost:8000/ --ignore "#visits" --ignore ".random-banner"
 ```
 
 ## What is compared

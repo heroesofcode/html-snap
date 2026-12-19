@@ -1,5 +1,5 @@
-//! `html-snap.toml`, at the project root: what to check when the pages are
-//! served at a URL.
+//! `html-snap.toml`, at the project root: the site to check, if the pages are
+//! served at a URL, and the scenarios.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -8,6 +8,9 @@ use anyhow::Context;
 use anyhow::Result;
 use html_snap::Step;
 use serde::Deserialize;
+use toml::Value;
+use toml::value::Datetime;
+use toml::value::Offset;
 
 const FILE: &str = "html-snap.toml";
 
@@ -25,6 +28,10 @@ pub(crate) struct Config {
 	/// CSS selectors of elements to leave out of the snapshots.
 	pub(crate) ignore: Vec<String>,
 	pub(crate) max_pages: Option<usize>,
+	/// The time it always is in the pages: see [`Config::date`].
+	date: Option<Value>,
+	/// Whether to block the requests to other sites.
+	pub(crate) offline: bool,
 	#[serde(rename = "scenario")]
 	pub(crate) scenarios: Vec<Scenario>,
 }
@@ -99,8 +106,26 @@ impl Config {
 		}
 	}
 
+	/// `date` in milliseconds since 1970. With no offset, it is in UTC.
+	pub(crate) fn date(&self) -> Result<Option<i64>> {
+		let Some(value) = &self.date else {
+			return Ok(None);
+		};
+		let date = match value {
+			Value::Datetime(date) => Some(*date),
+			Value::String(text) => text.parse().ok(),
+			_ => None,
+		};
+
+		date
+			.and_then(|date| millis(&date))
+			.map(Some)
+			.with_context(|| format!("`date` must be like \"2026-06-10T12:00:00Z\", not {value}"))
+	}
+
 	fn parse(text: &str) -> Result<Self> {
 		let config: Self = toml::from_str(text)?;
+		config.date()?;
 
 		for path in config.pages.iter().chain(&config.skip) {
 			if !path.starts_with('/') {
@@ -132,6 +157,34 @@ impl Config {
 	}
 }
 
+/// Milliseconds from 1970 to `date`, `None` if it is only a time.
+fn millis(date: &Datetime) -> Option<i64> {
+	let day = date.date?;
+	// Years start in March here, so that a leap day is the last of its year.
+	let month = (i64::from(day.month) + 9) % 12;
+	let year = i64::from(day.year) - i64::from(day.month <= 2);
+	let days = year * 365 + year.div_euclid(4) - year.div_euclid(100)
+		+ year.div_euclid(400)
+		+ (month * 153 + 2) / 5
+		+ i64::from(day.day)
+		- 1
+		- 719_468;
+
+	let (mut minutes, mut millis) = (days * 24 * 60, 0);
+
+	if let Some(time) = date.time {
+		minutes += i64::from(time.hour) * 60 + i64::from(time.minute);
+		millis = i64::from(time.second.unwrap_or(0)) * 1000
+			+ i64::from(time.nanosecond.unwrap_or(0)) / 1_000_000;
+	}
+
+	if let Some(Offset::Custom { minutes: offset }) = date.offset {
+		minutes -= i64::from(offset);
+	}
+
+	Some(minutes * 60_000 + millis)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -150,6 +203,31 @@ mod tests {
 		assert_eq!(config.skip, ["/admin"]);
 		assert_eq!(config.ignore, ["time"]);
 		assert_eq!(config.max_pages, Some(5));
+	}
+
+	#[test]
+	fn reads_the_date() {
+		let date = |value: &str| Config::parse(&format!("date = {value}"))?.date();
+
+		assert_eq!(Config::parse("").unwrap().date().unwrap(), None);
+
+		for (value, millis) in [
+			("'2026-06-10T12:00:00Z'", 1_781_092_800_000),
+			("2026-06-10T12:00:00Z", 1_781_092_800_000),
+			("'2026-06-10T09:00:00-03:00'", 1_781_092_800_000),
+			("'2026-06-10T12:00:00'", 1_781_092_800_000),
+			("'2026-06-10'", 1_781_049_600_000),
+			("'2024-02-29T23:59:59.5Z'", 1_709_251_199_500),
+			("'2024-03-01'", 1_709_251_200_000),
+			("'1970-01-01'", 0),
+			("'1969-12-31'", -86_400_000),
+		] {
+			assert_eq!(date(value).unwrap(), Some(millis), "{value}");
+		}
+
+		for value in ["'today'", "'12:00:00'", "2026", "'2026-02-30'"] {
+			assert!(date(value).is_err(), "{value}");
+		}
 	}
 
 	#[test]

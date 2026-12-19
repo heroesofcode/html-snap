@@ -1,6 +1,33 @@
 # Scenarios
 
-Some screens only appear after someone does something: the error of a form, an open menu. A scenario does it in the browser and checks the page it ends at. Write them in `html-snap.toml`, with the address of [your site](/guide/urls#the-whole-site):
+Some screens only appear after someone does something: the error of a form, an open menu. A scenario does it in the browser and checks the page it ends at. Write them in `html-snap.toml`, at the root of the project:
+
+```toml
+[[scenario]]
+name = "login-error"
+page = "/site/login.html"
+steps = [
+  { fill = "#username", with = "ana" },
+  { fill = "#password", with = "wrong" },
+  { click = "button[type=submit]" },
+  { wait-for = ".error" },
+]
+```
+
+```sh
+cargo html-snap test                          # the pages and the scenarios
+cargo html-snap test --scenario login-error   # only this one
+```
+
+Each scenario has its own snapshots, in `tests/snapshots/_scenario/<name>/`, with the [same screenshots and review](/guide/review) as a page.
+
+`page` is a file, from the root of the project. html-snap serves the project to the browser while it runs, so there is no server to start. Hidden files, such as `.env`, are not served.
+
+A scenario needs a [Chromium-based browser](/guide/screenshots#browsers), also on CI.
+
+## Django, React and other apps
+
+Set `url` to the address of [your site](/guide/urls#the-whole-site), and `page` is a path of it:
 
 ```toml
 url = "http://localhost:8000"
@@ -8,20 +35,8 @@ url = "http://localhost:8000"
 [[scenario]]
 name = "login-error"
 page = "/login/"
-steps = [
-  { fill = "#id_username", with = "ana" },
-  { fill = "#id_password", with = "wrong" },
-  { click = "button[type=submit]" },
-  { wait-for = ".errorlist" },
-]
+steps = [{ click = "button[type=submit]" }]
 ```
-
-```sh
-cargo html-snap test                          # the site and the scenarios
-cargo html-snap test --scenario login-error   # only this one
-```
-
-Each scenario has its own snapshots, in `tests/snapshots/_scenario/<name>/`, with the [same screenshots and review](/guide/review) as a page.
 
 ## Steps
 
@@ -35,3 +50,22 @@ Each scenario has its own snapshots, in `tests/snapshots/_scenario/<name>/`, wit
 - After each step, html-snap waits until the page has no request in progress and stops changing. `wait-for` is for what comes later than that, and to be sure that the right screen is checked.
 - What was typed in a field is in the screenshots, but not in the text snapshot.
 - A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.
+
+## The same every day
+
+A page that shows today's date or loads data from an API changes without you changing it. At the top of `html-snap.toml`, before the first `[[scenario]]`:
+
+```toml
+date = "2026-06-10T12:00:00Z"
+offline = true
+ignore = ["#version"]
+```
+
+| | |
+|---|---|
+| `date` | The time it always is in the pages, which are put in UTC |
+| `offline` | `true` to block the requests to any other site: APIs, fonts, scripts. An API at another port is another site |
+| `ignore` | Elements to leave out of the snapshots, [as `--ignore`](/guide/urls#what-changes-every-time) |
+
+- They apply to scenarios and to pages [served at a URL](/guide/urls), not to the `.html` files checked without a scenario.
+- With `date` the clock is stopped, but timers still run. Code that waits for the clock to move, such as `debounce` of lodash, never finishes waiting. Web workers see the real time.

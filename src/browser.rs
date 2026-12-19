@@ -14,13 +14,19 @@ use std::time::Instant;
 use base64::Engine;
 use headless_chrome::LaunchOptions;
 use headless_chrome::Tab;
+use headless_chrome::browser::tab::RequestPausedDecision;
+use headless_chrome::browser::transport::Transport;
 use headless_chrome::protocol::cdp::Emulation;
+use headless_chrome::protocol::cdp::Fetch;
+use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
 use headless_chrome::protocol::cdp::Network;
+use headless_chrome::protocol::cdp::Page::AddScriptToEvaluateOnNewDocument;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshot;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
 use headless_chrome::protocol::cdp::Page::GetLayoutMetrics;
 use headless_chrome::protocol::cdp::Page::Viewport;
 use headless_chrome::protocol::cdp::types::Event;
+use url::Url;
 
 use crate::Error;
 use crate::Result;
@@ -143,6 +149,36 @@ const STATUS_JS: &str = "performance.getEntriesByType('navigation')[0]?.response
 const STABILIZE_CSS: &str = "*, *::before, *::after { \
     animation: none !important; transition: none !important; caret-color: transparent !important; } \
     * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }";
+
+/// Stops the clock of a page: a function of the time, in milliseconds.
+const FIXED_DATE_JS: &str = include_str!("fixed_date.js");
+
+/// Only lets a page, and its workers, connect to its own site. Requests are also
+/// stopped one by one, but WebSockets are not requests.
+const OFFLINE_POLICY: &str = "connect-src 'self' data: blob:";
+
+/// Applies a policy to a page before anything in it runs: a function of the
+/// policy. It stays after the `<meta>` is removed, and workers made from a blob
+/// have it too.
+const POLICY_JS: &str = "(policy => { \
+    const html = document.documentElement; \
+    const root = html || document.appendChild(document.createElement('html')); \
+    const head = root.appendChild(document.createElement('head')); \
+    const meta = document.createElement('meta'); \
+    meta.httpEquiv = 'Content-Security-Policy'; \
+    meta.content = policy; \
+    head.append(meta); \
+    head.remove(); \
+    if (!html) root.remove(); })";
+
+/// What a page served at a URL sees of the world.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct World {
+	/// The time it always is, in milliseconds since 1970, in UTC.
+	pub(crate) date: Option<i64>,
+	/// Whether only the site of the page can be reached.
+	pub(crate) offline: bool,
+}
 
 /// Something done in a page before its snapshot. `selector` is a CSS selector:
 /// the first element that matches is used, once it is visible.
@@ -353,14 +389,15 @@ impl Browser {
 	/// Opens a page served at `url` and waits until it is rendered. It shares
 	/// no cookies or storage with the other pages, so their order is irrelevant.
 	/// What it leaves in memory is only freed when the browser closes.
-	pub(crate) fn open_url(&self, url: &str, device: Device) -> Result<Page> {
+	pub(crate) fn open_url(&self, url: &Url, device: Device, world: &World) -> Result<Page> {
 		let context = self.inner.new_context().map_err(err)?;
 		let page = Page {
 			tab: context.new_tab().map_err(err)?,
 			requests: Arc::default(),
 		};
 		page.emulate(device)?;
-		page.load_rendered(url)?;
+		page.enter(world, url)?;
+		page.load_rendered(url.as_str())?;
 		page.location()?;
 
 		Ok(page)
@@ -395,6 +432,113 @@ impl Page {
 					user_agent_metadata: Some(mobile_ua_metadata()),
 				})
 				.map_err(err)?;
+		}
+
+		Ok(())
+	}
+
+	/// Applies `world` to the page, before it opens `url`.
+	fn enter(&self, world: &World, url: &Url) -> Result<()> {
+		let tab = &self.tab;
+		let run_first = |source: String| {
+			tab
+				.call_method(AddScriptToEvaluateOnNewDocument {
+					source,
+					world_name: None,
+					include_command_line_api: None,
+					run_immediately: None,
+				})
+				.map(|_| ())
+				.map_err(err)
+		};
+
+		if let Some(date) = world.date {
+			tab
+				.call_method(Emulation::SetTimezoneOverride {
+					timezone_id: "UTC".to_string(),
+				})
+				.map_err(err)?;
+			run_first(format!("{}({date})", FIXED_DATE_JS.trim_end()))?;
+		}
+
+		if world.offline {
+			let site = url.origin();
+			run_first(format!("{POLICY_JS}({OFFLINE_POLICY:?})"))?;
+
+			tab
+				.enable_request_interception(Arc::new(
+					move |transport: Arc<Transport>, session, event: RequestPausedEvent| {
+						let params = event.params;
+
+						let fail = |request_id| {
+							RequestPausedDecision::Fail(Fetch::FailRequest {
+								request_id,
+								error_reason: Network::ErrorReason::InternetDisconnected,
+							})
+						};
+
+						// A worker follows the policy its script came with.
+						if let Some(status) = params.response_status_code {
+							if (300..400).contains(&status) {
+								return RequestPausedDecision::Continue(None);
+							}
+
+							let Some(mut headers) = params.response_headers else {
+								return fail(params.request_id);
+							};
+							headers.push(Fetch::HeaderEntry {
+								name: "Content-Security-Policy".to_string(),
+								value: OFFLINE_POLICY.to_string(),
+							});
+							let sent = transport.call_method_on_target(
+								session,
+								Fetch::ContinueResponse {
+									request_id: params.request_id.clone(),
+									response_code: Some(status),
+									response_phrase: None,
+									response_headers: Some(headers),
+									binary_response_headers: None,
+								},
+							);
+
+							return match sent {
+								// Already answered: this one has nothing left to do, but
+								// there is no decision that changes the headers.
+								Ok(_) => RequestPausedDecision::Continue(None),
+								Err(_) => fail(params.request_id),
+							};
+						}
+
+						let allowed = Url::parse(&params.request.url)
+							.is_ok_and(|url| !matches!(url.scheme(), "http" | "https") || url.origin() == site);
+
+						if allowed {
+							RequestPausedDecision::Continue(None)
+						} else {
+							fail(params.request_id)
+						}
+					},
+				))
+				.map_err(err)?;
+
+			let pattern = |stage, resource_type| Fetch::RequestPattern {
+				url_pattern: None,
+				resource_Type: resource_type,
+				request_stage: Some(stage),
+			};
+			// The scripts of workers are of one of these types.
+			let patterns = [
+				pattern(Fetch::RequestStage::Request, None),
+				pattern(
+					Fetch::RequestStage::Response,
+					Some(Network::ResourceType::Script),
+				),
+				pattern(
+					Fetch::RequestStage::Response,
+					Some(Network::ResourceType::Other),
+				),
+			];
+			tab.enable_fetch(Some(&patterns), None).map_err(err)?;
 		}
 
 		Ok(())

@@ -6,6 +6,8 @@ mod server;
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 /// A form answered by the server, and one drawn by JavaScript the way React
 /// does it: it only knows what `input` events told it.
@@ -315,4 +317,168 @@ fn takes_no_screenshot_of_the_error_page_of_the_browser() {
 	let dir = html_snap::url_snapshot_dir(&url, &root.join("tests/snapshots")).unwrap();
 	assert!(dir.join("desktop.png").exists(), "{text}");
 	assert!(!dir.join("mobile.png").exists(), "{text}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn checks_files_of_the_project() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+	std::fs::create_dir(root.join("site")).unwrap();
+	write("site/style.css", "p { color: red }");
+	write("site/data.json", "{\"a\": \"Loaded\"}");
+	write(
+		"site/index.html",
+		"<!doctype html><link rel=stylesheet href=style.css><button>Go</button><p id=out></p><script>\
+		 document.querySelector('button').onclick = async () => {\
+		 out.textContent = (await (await fetch('/site/data.json')).json()).a; }</script>",
+	);
+	let scenario = |page: &str| {
+		write(
+			"html-snap.toml",
+			&format!("[[scenario]]\nname = 'go'\npage = '{page}'\nsteps = [{{ click = 'button' }}]\n"),
+		);
+	};
+	scenario("/site/");
+
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(ok && text.contains("2 passed, 0 failed"), "{text}");
+
+	let snapshots = root.join("tests/snapshots");
+	assert!(snapshots.join("site/index.html/page.snap").exists());
+	let dir = html_snap::scenario_snapshot_dir("go", &snapshots);
+	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+	assert!(snap.contains("Loaded"), "{snap}");
+	assert!(snap.contains("--- css /site/style.css ---"), "{snap}");
+
+	// The port is another one now.
+	let (ok, text) = run(root, &["--scenario", "go"]);
+	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+
+	scenario("/site");
+	let (ok, text) = run(root, &["--scenario", "go"]);
+	assert!(!ok && text.contains("-source: /site/"), "{text}");
+
+	scenario("//example.com/site/index.html");
+	let (ok, text) = run(root, &[]);
+	assert!(!ok && text.contains("must be a path"), "{text}");
+
+	// Only scenarios: there is no `.html` file.
+	std::fs::rename(root.join("site/index.html"), root.join("site/home.htm")).unwrap();
+	scenario("/site/home.htm");
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+
+	scenario("/site/nope.html");
+	let (ok, text) = run(root, &[]);
+	assert!(
+		!ok && text.contains("is not a file of the project: /site/nope.html"),
+		"{text}"
+	);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn stops_the_clock() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(
+		root.join("index.html"),
+		"<p id=out></p><script>\
+		 const other = new Date(2020, 0, 2), intl = new Intl.DateTimeFormat('en-US');\
+		 class Mine extends Date {}\
+		 setTimeout(() => out.textContent = [\
+		 new Date().toISOString(), Date.now(), new Mine().getTime(), Date().slice(0, 24),\
+		 new Date().getHours(), other.toISOString(), other instanceof Date, Date.UTC(1970, 0, 2),\
+		 intl.format(), intl.format(other), intl.formatToParts()[2].value,\
+		 window.Temporal ? Temporal.Now.plainDateISO() : '2026-06-10'].join(' '), 50)</script>",
+	)
+	.unwrap();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		"date = '2026-06-10T09:00:00-03:00'\n\
+		 [[scenario]]\nname = 'now'\npage = '/index.html'\nsteps = []\n",
+	)
+	.unwrap();
+
+	let (ok, text) = run(root, &["--accept", "--scenario", "now", "-d", "desktop"]);
+	assert!(ok, "{text}");
+
+	let dir = html_snap::scenario_snapshot_dir("now", &root.join("tests/snapshots"));
+	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+	assert!(
+		snap.contains(
+			"2026-06-10T12:00:00.000Z 1781092800000 1781092800000 Wed Jun 10 2026 12:00:00 12 \
+			 2020-01-02T00:00:00.000Z true 86400000 6/10/2026 1/2/2020 10 2026-06-10"
+		),
+		"{snap}"
+	);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn blocks_other_sites() {
+	let asked = Arc::new(Mutex::new(Vec::new()));
+	let paths = Arc::clone(&asked);
+	let api = server::serve(move |path| {
+		paths.lock().unwrap().push(path.to_string());
+
+		("200 OK", "text/javascript", "other = 'reached'".to_string())
+	});
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let ws = api.replace("http:", "ws:");
+	std::fs::write(root.join("data.txt"), "here").unwrap();
+	std::fs::write(
+		root.join("worker.js"),
+		format!(
+			"const socket = new Promise(done => {{ const s = new WebSocket('{ws}/d');\
+			 s.onopen = () => done('reached'); s.onerror = () => done('blocked'); }});\
+			 fetch('{api}/worker', {{ mode: 'no-cors' }}).then(() => 'reached', () => 'blocked')\
+			 .then(async got => postMessage(got + ' ' + await socket))"
+		),
+	)
+	.unwrap();
+	std::fs::write(
+		root.join("index.html"),
+		format!(
+			"<p id=out></p><script>other = 'blocked'</script><script src='{api}/a.js'></script><script>\
+			 const get = url => fetch(url, {{ mode: 'no-cors' }}).then(r => r.text(), () => 'blocked');\
+			 const socket = url => new Promise(done => {{ const s = new WebSocket(url);\
+			 s.onopen = () => done('reached'); s.onerror = () => done('blocked'); }});\
+			 const worker = url => new Promise(done => new Worker(url).onmessage = e => done(e.data));\
+			 const blob = async url => URL.createObjectURL(await (await fetch(url)).blob());\
+			 (async () => out.textContent = [other, await get('{api}/b'), await socket('{ws}/c'),\
+			 await worker('worker.js'), await worker(await blob('worker.js')), await get('data.txt'), await get('data:,inline')].join(' '))()</script>"
+		),
+	)
+	.unwrap();
+	let check = |offline: bool| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!(
+				"offline = {offline}\n[[scenario]]\nname = 'net'\npage = '/index.html'\nsteps = []\n"
+			),
+		)
+		.unwrap();
+		let (ok, text) = run(root, &["--accept", "--scenario", "net", "-d", "desktop"]);
+		assert!(ok, "{text}");
+
+		let dir = html_snap::scenario_snapshot_dir("net", &root.join("tests/snapshots"));
+
+		std::fs::read_to_string(dir.join("page.snap")).unwrap()
+	};
+
+	let snap = check(true);
+	assert!(
+		snap.contains("blocked blocked blocked blocked blocked blocked blocked here inline"),
+		"{snap}"
+	);
+	assert_eq!(*asked.lock().unwrap(), [""; 0]);
+
+	let snap = check(false);
+	assert!(snap.contains("reached"), "{snap}");
+	let asked = asked.lock().unwrap();
+	assert!(asked.len() >= 7, "{asked:?}");
 }

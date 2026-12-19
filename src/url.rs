@@ -25,6 +25,7 @@ use crate::UpdateMode;
 use crate::browser::Browser;
 use crate::browser::Page;
 use crate::browser::Rendered;
+use crate::browser::World;
 use crate::settings::VisualSettings;
 
 /// Folder of the URL snapshots, so they never mix with those of HTML files.
@@ -80,6 +81,7 @@ pub struct UrlChecker {
 	browser: Mutex<(Arc<Browser>, usize)>,
 	ignore: Vec<String>,
 	selectors: Vec<Selector>,
+	world: World,
 }
 
 /// What [`UrlChecker::check`] found for one page.
@@ -130,7 +132,21 @@ impl UrlChecker {
 			browser: Mutex::new((browser, 0)),
 			ignore: ignore.to_vec(),
 			selectors,
+			world: World::default(),
 		})
+	}
+
+	/// Stops the clock of the pages at `date`, in milliseconds since 1970, and
+	/// puts them in UTC. Timers still run.
+	pub fn fixed_date(mut self, date: i64) -> Self {
+		self.world.date = Some(date);
+		self
+	}
+
+	/// Blocks the requests of a page to any other site: APIs, fonts, scripts.
+	pub fn offline(mut self) -> Self {
+		self.world.offline = true;
+		self
 	}
 
 	/// The browser to check one page with. The old one closes when the checks
@@ -206,7 +222,7 @@ impl UrlChecker {
 
 		// The text is always the desktop page, whatever the screenshots are of.
 		let opened = self.browser().and_then(|browser| {
-			let page = open(&browser, url, steps, Device::Desktop)?;
+			let page = self.open(&browser, url, steps, Device::Desktop)?;
 			let rendered = page
 				.rendered()
 				.map_err(|e| format!("html-snap: could not read {url}: {e}"))?;
@@ -234,14 +250,14 @@ impl UrlChecker {
 		for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
 			if steps.is_empty() {
 				if changed {
-					let page = browser.open_url(url.as_str(), device);
+					let page = browser.open_url(url, device, &self.world);
 					shots.push((device, page.and_then(|page| self.screenshot(&page))));
 				}
 
 				continue;
 			}
 
-			match open(&browser, url, steps, device) {
+			match self.open(&browser, url, steps, device) {
 				Ok(page) if changed => shots.push((device, self.screenshot(&page))),
 				Ok(_) => {}
 				Err(msg) => {
@@ -282,6 +298,24 @@ impl UrlChecker {
 		UrlCheck { page: check, links }
 	}
 
+	/// Opens the page at `url` and does `steps` in it.
+	fn open(
+		&self,
+		browser: &Browser,
+		url: &Url,
+		steps: &[Step],
+		device: Device,
+	) -> Result<Page, String> {
+		let page = browser
+			.open_url(url, device, &self.world)
+			.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
+		page
+			.run(steps)
+			.map_err(|e| format!("html-snap: {url}: {e}"))?;
+
+		Ok(page)
+	}
+
 	fn screenshot(&self, page: &Page) -> crate::Result<Vec<u8>> {
 		// One rule each: an invalid one would drop the others.
 		let hide: String = self
@@ -304,18 +338,6 @@ impl UrlChecker {
 /// different pages have different folders on every system.
 pub fn url_snapshot_dir(url: &str, snapshots: &Path) -> Result<PathBuf, String> {
 	Ok(snapshots.join(subdir(&parse(url)?)))
-}
-
-/// Opens the page at `url` and does `steps` in it.
-fn open(browser: &Browser, url: &Url, steps: &[Step], device: Device) -> Result<Page, String> {
-	let page = browser
-		.open_url(url.as_str(), device)
-		.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
-	page
-		.run(steps)
-		.map_err(|e| format!("html-snap: {url}: {e}"))?;
-
-	Ok(page)
 }
 
 /// Folder holding the snapshots of the scenario `name`: `login-error` is
