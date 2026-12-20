@@ -291,6 +291,15 @@ pub enum Step {
 	Click {
 		selector: String,
 	},
+	/// Moves the mouse over the element, for a menu that opens with `:hover`.
+	Hover {
+		selector: String,
+	},
+	/// Presses a key, such as `Enter` or `Escape`, in the element that has the
+	/// focus: the field of the last `Fill`, or the page.
+	Press {
+		key: String,
+	},
 	/// Waits for the element to appear.
 	WaitFor {
 		selector: String,
@@ -298,38 +307,40 @@ pub enum Step {
 }
 
 impl Step {
-	fn selector(&self) -> &str {
+	fn selector(&self) -> Option<&str> {
 		match self {
-			Self::Fill { selector, .. } | Self::Click { selector } | Self::WaitFor { selector } => {
-				selector
-			}
+			Self::Fill { selector, .. }
+			| Self::Click { selector }
+			| Self::Hover { selector }
+			| Self::WaitFor { selector } => Some(selector),
+			Self::Press { .. } => None,
 		}
 	}
 
 	/// The CSS selector, with `@name` written out.
-	fn css(&self) -> String {
-		let selector = self.selector();
+	fn css(&self) -> Option<String> {
+		let selector = self.selector()?;
 
-		match selector.strip_prefix('@') {
+		Some(match selector.strip_prefix('@') {
 			Some(name) => format!(
 				"[data-testid=\"{}\"]",
 				name.replace('\\', "\\\\").replace('"', "\\\"")
 			),
 			None => selector.to_string(),
-		}
+		})
 	}
 }
 
 impl std::fmt::Display for Step {
 	/// Without the value, which may be a password.
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let name = match self {
-			Self::Fill { .. } => "fill",
-			Self::Click { .. } => "click",
-			Self::WaitFor { .. } => "wait-for",
-		};
-
-		write!(f, "{name} {}", self.selector())
+		match self {
+			Self::Fill { selector, .. } => write!(f, "fill {selector}"),
+			Self::Click { selector } => write!(f, "click {selector}"),
+			Self::Hover { selector } => write!(f, "hover {selector}"),
+			Self::Press { key } => write!(f, "press {key}"),
+			Self::WaitFor { selector } => write!(f, "wait-for {selector}"),
+		}
 	}
 }
 
@@ -820,14 +831,29 @@ impl Page {
 	}
 
 	fn step(&self, step: &Step) -> Result<()> {
-		let selector = &step.css();
-		self.wait_visible(selector, matches!(step, Step::Click { .. }))?;
+		if let Step::Press { key } = step {
+			self.tab.press_key(key).map_err(err)?;
+
+			return Ok(());
+		}
+
+		let selector = &step.css().expect("every other step has a selector");
+		self.wait_visible(
+			selector,
+			matches!(step, Step::Click { .. } | Step::Hover { .. }),
+		)?;
 
 		match step {
-			Step::WaitFor { .. } => Ok(()),
+			Step::WaitFor { .. } | Step::Press { .. } => Ok(()),
 			Step::Click { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
 				element.click().map_err(err)?;
+
+				Ok(())
+			}
+			Step::Hover { .. } => {
+				let element = self.tab.find_element(selector).map_err(err)?;
+				element.move_mouse_over().map_err(err)?;
 
 				Ok(())
 			}
@@ -1145,10 +1171,32 @@ mod tests {
 				selector: selector.into(),
 			}
 			.css()
+			.unwrap()
 		};
 
 		assert_eq!(css("@submit"), "[data-testid=\"submit\"]");
 		assert_eq!(css(r#"@a"b\c"#), r#"[data-testid="a\"b\\c"]"#);
 		assert_eq!(css("#submit"), "#submit");
+	}
+
+	#[test]
+	fn names_steps_without_their_value() {
+		let steps = [
+			Step::Fill {
+				selector: "#password".into(),
+				value: "secret".into(),
+			},
+			Step::Hover {
+				selector: "@menu".into(),
+			},
+			Step::Press {
+				key: "Enter".into(),
+			},
+		];
+
+		assert_eq!(
+			steps.map(|step| step.to_string()),
+			["fill #password", "hover @menu", "press Enter"]
+		);
 	}
 }

@@ -62,24 +62,41 @@ pub(crate) struct StepConfig {
 	/// What to write, with `fill`.
 	with: Option<String>,
 	click: Option<String>,
+	hover: Option<String>,
+	press: Option<String>,
 	wait_for: Option<String>,
 }
 
+const STEPS: &str = "{ fill = \"<selector>\", with = \"<text>\" }, { click = \"<selector>\" }, { hover = \"<selector>\" }, { press = \"<key>\" }, { wait-for = \"<selector>\" }";
+
 impl StepConfig {
 	fn step(&self) -> Option<Step> {
-		match (&self.fill, &self.with, &self.click, &self.wait_for) {
-			(Some(selector), Some(value), None, None) => Some(Step::Fill {
+		let fields = (
+			&self.fill,
+			&self.with,
+			&self.click,
+			&self.hover,
+			&self.press,
+			&self.wait_for,
+		);
+
+		Some(match fields {
+			(Some(selector), Some(value), None, None, None, None) => Step::Fill {
 				selector: selector.clone(),
 				value: value.clone(),
-			}),
-			(None, None, Some(selector), None) => Some(Step::Click {
+			},
+			(None, None, Some(selector), None, None, None) => Step::Click {
 				selector: selector.clone(),
-			}),
-			(None, None, None, Some(selector)) => Some(Step::WaitFor {
+			},
+			(None, None, None, Some(selector), None, None) => Step::Hover {
 				selector: selector.clone(),
-			}),
-			_ => None,
-		}
+			},
+			(None, None, None, None, Some(key), None) => Step::Press { key: key.clone() },
+			(None, None, None, None, None, Some(selector)) => Step::WaitFor {
+				selector: selector.clone(),
+			},
+			_ => return None,
+		})
 	}
 }
 
@@ -92,18 +109,26 @@ impl Scenario {
 			.map(|(i, config)| {
 				let step = config.step().with_context(|| {
 					format!(
-						"step {} of scenario {:?} must be one of: {{ fill = \"<selector>\", with = \"<text>\" }}, {{ click = \"<selector>\" }}, {{ wait-for = \"<selector>\" }}",
+						"step {} of scenario {:?} must be one of: {STEPS}",
 						i + 1,
 						self.name
 					)
 				})?;
 
-				if [&config.fill, &config.click, &config.wait_for]
+				if [&config.fill, &config.click, &config.hover, &config.wait_for]
 					.iter()
 					.any(|selector| selector.as_deref() == Some("@"))
 				{
 					bail!(
 						"step {} of scenario {:?}: write the data-testid after @, such as \"@submit\"",
+						i + 1,
+						self.name
+					);
+				}
+
+				if config.press.as_deref() == Some("") {
+					bail!(
+						"step {} of scenario {:?}: write the key to press, such as \"Enter\"",
 						i + 1,
 						self.name
 					);
@@ -255,7 +280,7 @@ mod tests {
 	fn reads_scenarios() {
 		let config = Config::parse(
 			"[[scenario]]\nname = 'a'\npage = '/login'\nsteps = [\n  { fill = '#user', with = 'x' },\n  \
-			 { click = 'button' },\n  { wait-for = '@error' },\n]\n",
+			 { click = 'button' },\n  { hover = '#menu' },\n  { press = 'Enter' },\n  { wait-for = '@error' },\n]\n",
 		)
 		.unwrap();
 
@@ -268,6 +293,12 @@ mod tests {
 				},
 				Step::Click {
 					selector: "button".into()
+				},
+				Step::Hover {
+					selector: "#menu".into()
+				},
+				Step::Press {
+					key: "Enter".into()
 				},
 				Step::WaitFor {
 					selector: "@error".into()
@@ -302,9 +333,13 @@ mod tests {
 			scenario("a", "login", ""),
 			scenario("a", "/", "{ fill = '#user' }"),
 			scenario("a", "/", "{ click = 'a', wait-for = 'b' }"),
-			scenario("a", "/", "{ press = 'a' }"),
+			scenario("a", "/", "{ drag = 'a' }"),
 			scenario("a", "/", "{}"),
 			scenario("a", "/", "{ click = '@' }"),
+			scenario("a", "/", "{ hover = '@' }"),
+			scenario("a", "/", "{ press = '' }"),
+			scenario("a", "/", "{ press = 'Enter', with = 'x' }"),
+			scenario("a", "/", "{ hover = 'a', click = 'b' }"),
 			format!("{ok}{ok}"),
 		] {
 			assert!(Config::parse(&text).is_err(), "{text}");

@@ -46,6 +46,13 @@ fn site() -> String {
 				 <input id=terms type=checkbox><textarea id=note></textarea><input id=color type=color>\
 				 <input id=time type=time><input id=at type=datetime-local><input id=volume type=range>"
 			}
+			"/keys" => {
+				"<meta name=viewport content='width=device-width'>\
+				 <nav id=nav>Menu <span id=sub hidden>Opened</span></nav>\
+				 <form action='/search'><input id=q name=q></form>\
+				 <script>nav.onmouseenter = () => sub.hidden = false</script>"
+			}
+			"/search?q=ana" => "<p>Results for ana</p>",
 			"/mobile-away" => {
 				"<meta name=viewport content='width=device-width'><p>Here</p>\
 				 <script>if (innerWidth < 600) location = 'http://127.0.0.1:1/'</script>"
@@ -184,6 +191,44 @@ fn clicks_a_moving_element() {
 	let dir = html_snap::scenario_snapshot_dir("menu", &root.join("tests/snapshots"));
 	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
 	assert!(snap.contains("Chosen"), "{snap}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn hovers_and_presses_keys() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let site = site();
+	let config = |steps: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!("url = '{site}'\n[[scenario]]\nname = 'keys'\npage = '/keys'\nsteps = [{steps}]\n"),
+		)
+		.unwrap();
+	};
+	let snap = || {
+		let dir = html_snap::scenario_snapshot_dir("keys", &root.join("tests/snapshots"));
+
+		std::fs::read_to_string(dir.join("page.snap")).unwrap()
+	};
+
+	config("{ hover = '#nav' }");
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+	assert!(
+		snap().contains("<span id=\"sub\">Opened</span>"),
+		"{}",
+		snap()
+	);
+
+	config("{ fill = '#q', with = 'ana' }, { press = 'Enter' }, { wait-for = 'p' }");
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+	assert!(snap().contains("Results for ana"), "{}", snap());
+
+	config("{ press = 'Entr' }");
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(!ok && text.contains("step 1 (press Entr)"), "{text}");
 }
 
 #[test]
