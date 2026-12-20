@@ -119,6 +119,15 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
   let cover = null;
   for (; el; el = el.parentElement || el.getRootNode().host) if (covers(el)) cover = el;
   if (!cover) return 0;
+  // One taller than the screen, with a height in pixels, would not grow with it.
+  const style = getComputedStyle(cover);
+  if (['auto', 'scroll', 'overlay'].includes(style.overflowY)
+    && cover.scrollHeight > cover.clientHeight) {
+    cover.style.setProperty('top', style.top, 'important');
+    cover.style.setProperty('bottom', '0', 'important');
+    cover.style.setProperty('height', 'auto', 'important');
+    cover.style.setProperty('max-height', 'none', 'important');
+  }
 
   const all = [cover];
   const walk = root => {
@@ -130,7 +139,7 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
   if (cover.shadowRoot) walk(cover.shadowRoot);
   walk(cover);
 
-  const before = window.__htmlSnapHidden || new Map();
+  const { hidden: before, height: from } = window.__htmlSnapHidden || { hidden: new Map() };
   const hidden = new Map();
   let missing = Infinity;
   let helped = before.size === 0;
@@ -142,9 +151,11 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
     if (!now) continue;
     hidden.set(el, now);
     // One with a height of its own, such as a short list, stays as it is.
-    if (last === undefined || now < last) missing = Math.min(missing, now);
+    if (last === undefined) missing = Math.min(missing, now);
+    // One of half the screen grows 1px every 2.
+    else if (now < last) missing = Math.min(missing, now * (height - from) / (last - now));
   }
-  window.__htmlSnapHidden = hidden;
+  window.__htmlSnapHidden = { hidden, height };
   if (!helped) return -1;
   return missing === Infinity ? 0 : missing;
 })()"#;
@@ -936,7 +947,7 @@ impl Page {
 		};
 		let (mut height, mut last) = (screen, screen);
 
-		// A window of 80% of the screen takes a few times to show everything.
+		// How much an area grows with the screen is only known after the first time.
 		for _ in 0..20 {
 			let missing = self
 				.tab

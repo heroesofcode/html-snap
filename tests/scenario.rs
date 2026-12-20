@@ -486,7 +486,7 @@ fn blocks_other_sites() {
 /// Boxes of solid colors, to find them in the screenshots.
 const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=device-width, initial-scale=1'>\
 	 <style>body { margin: 0 } #rows { height: 100px; overflow-y: auto } #rows div { height: 500px }\
-	 #both { height: 100px; overflow: auto } #both div { width: 3000px; height: 400px;\
+	 #both { height: 100px; overflow: auto; box-sizing: border-box; padding: 20px 0; border: solid blue; border-width: 5px 0 } #both div { width: 3000px; height: 400px;\
 	 background: linear-gradient(to right, red 1500px, lime 1500px) }\
 	 #table { overflow-x: auto } #table div { width: 3000px; height: 50px }\
 	 #end { height: 1000px } #help { position: fixed; inset: 0; background: blue; overflow-y: auto }\
@@ -495,7 +495,10 @@ const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=devic
 	 <div id=end></div><button id=open onclick='help.hidden = false'>Help</button>\
 	 <button id=long onclick='help.hidden = false; tall.hidden = false'>Long</button>\
 	 <button id=inner onclick='help.hidden = false; box.hidden = false'>Inner</button>\
-	 <div id=help hidden>Dialog<div id=tall hidden style='height: 3000px'></div>\
+	 <button id=fifth onclick='help.hidden = false; small.hidden = false'>Fifth</button>\
+	 <button id=pixels onclick=\"help.hidden = tall.hidden = false; help.style.height = '900px'\">Pixels</button>\
+	 <div id=help hidden>Dialog<div id=small hidden style='position: absolute; top: 0; height: 20%; width: 100%;\
+	 overflow-y: auto'><div style='height: 1000px'></div></div><div id=tall hidden style='height: 3000px'></div>\
 	 <div id=box hidden style='position: absolute; top: 0; height: 80%; width: 100%; overflow-y: auto'>\
 	 <div style='height: 100px; overflow-y: auto'><div style='height: 150px'></div></div>\
 	 <div style='height: 1900px'></div></div></div><script>both.scrollLeft = 1600</script>";
@@ -515,7 +518,11 @@ fn screenshots_are_as_wide_as_the_screen() {
 		 [[scenario]]\nname = 'long'\npage = '/index.html'\nfull-page = false\n\
 		 steps = [{ click = '#long' }]\n\
 		 [[scenario]]\nname = 'inner'\npage = '/index.html'\nfull-page = false\n\
-		 steps = [{ click = '#inner' }]\n",
+		 steps = [{ click = '#inner' }]\n\
+		 [[scenario]]\nname = 'fifth'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#fifth' }]\n\
+		 [[scenario]]\nname = 'pixels'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#pixels' }]\n",
 	)
 	.unwrap();
 
@@ -540,7 +547,7 @@ fn screenshots_are_as_wide_as_the_screen() {
 		// Both areas that scroll down are there in full.
 		assert!(page.height() >= 1950 * scale, "{file}: {}", page.height());
 		// Still scrolled to the side, down to its last line.
-		for y in [10, 380] {
+		for y in [30, 420] {
 			assert_eq!(page.get_pixel(10, y * scale).0, [0, 255, 0], "{file}");
 		}
 
@@ -566,6 +573,14 @@ fn screenshots_are_as_wide_as_the_screen() {
 		// 2000px in a box of 80% of the screen, with a short list that stays short.
 		let css = shot("inner", file).height() / scale;
 		assert!((2495..2510).contains(&css), "{file}: {css}");
+
+		// 1000px in a fifth of the screen.
+		let css = shot("fifth", file).height() / scale;
+		assert!((4990..5020).contains(&css), "{file}: {css}");
+
+		// Taller than the screen, with a height in pixels.
+		let css = shot("pixels", file).height() / scale;
+		assert!((3000..3050).contains(&css), "{file}: {css}");
 	}
 
 	assert_eq!(read("whole", "page.snap"), read("screen", "page.snap"));
