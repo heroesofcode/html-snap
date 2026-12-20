@@ -38,12 +38,19 @@ pub(crate) struct Config {
 
 /// A `[[scenario]]`: a page to check after some steps.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Scenario {
 	pub(crate) name: String,
 	/// The path it starts at.
 	pub(crate) page: String,
 	pub(crate) steps: Vec<StepConfig>,
+	/// Whether the screenshots are of the whole page or only of the screen.
+	#[serde(default = "yes")]
+	pub(crate) full_page: bool,
+}
+
+fn yes() -> bool {
+	true
 }
 
 /// One step, such as `{ click = "button" }`.
@@ -253,6 +260,19 @@ mod tests {
 				},
 			]
 		);
+	}
+
+	#[test]
+	fn screenshots_are_of_the_whole_page_by_default() {
+		let full_page = |more: &str| {
+			let text = format!("[[scenario]]\nname = 'a'\npage = '/'\nsteps = []\n{more}");
+
+			Config::parse(&text).unwrap().scenarios[0].full_page
+		};
+
+		assert!(full_page(""));
+		assert!(full_page("full-page = true"));
+		assert!(!full_page("full-page = false"));
 	}
 
 	#[test]

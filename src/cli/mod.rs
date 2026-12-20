@@ -416,6 +416,7 @@ fn scenarios(start: &str, all: bool, names: &[String], config: &Config) -> Resul
 				name: s.name.clone(),
 				url: url.into(),
 				steps: s.steps()?,
+				full_page: s.full_page,
 			})
 		})
 		.collect()

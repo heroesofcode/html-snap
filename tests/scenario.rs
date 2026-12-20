@@ -482,3 +482,143 @@ fn blocks_other_sites() {
 	let asked = asked.lock().unwrap();
 	assert!(asked.len() >= 7, "{asked:?}");
 }
+
+/// Boxes of solid colors, to find them in the screenshots.
+const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=device-width, initial-scale=1'>\
+	 <style>body { margin: 0 } #rows { height: 100px; overflow-y: auto } #rows div { height: 500px }\
+	 #both { height: 100px; overflow: auto; box-sizing: border-box; padding: 20px 0; border: solid blue; border-width: 5px 0 } #both div { width: 3000px; height: 400px;\
+	 background: linear-gradient(to right, red 1500px, lime 1500px) }\
+	 #table { overflow-x: auto } #table div { width: 3000px; height: 50px }\
+	 #end { height: 1000px } #help { position: fixed; inset: 0; background: blue; overflow-y: auto }\
+	 #help[hidden], #modal[hidden] { display: none }\
+	 #modal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: blue }\
+	 #dialog { display: flex; flex-direction: column; width: 300px; height: 600px; background: lime }</style>\
+	 <div id=both><div></div></div><div id=rows><div></div></div><div id=table><div></div></div>\
+	 <div id=end></div><button id=open onclick='help.hidden = false'>Help</button>\
+	 <button id=long onclick='help.hidden = false; tall.hidden = false'>Long</button>\
+	 <button id=inner onclick='help.hidden = false; box.hidden = false'>Inner</button>\
+	 <button id=fifth onclick='help.hidden = false; small.hidden = false'>Fifth</button>\
+	 <button id=bottom onclick=\"help.hidden = tall.hidden = false;\
+	 help.style.cssText = 'top: auto; height: 900px'\">Bottom</button>\
+	 <button id=centered onclick=\"help.hidden = tall.hidden = false; help.style.cssText =\
+	 'inset: 50% auto auto 50%; width: 100%; height: 900px; transform: translate(-50%, -50%)'\">Centered</button>\
+	 <button id=boxed onclick='modal.hidden = false'>Boxed</button>\
+	 <button id=basis onclick=\"modal.hidden = false; modal.style.flexDirection = 'column';\
+	 dialog.style.cssText = 'height: auto; min-height: 0; flex: 0 0 600px'\">Basis</button>\
+	 <div id=modal hidden><div style='display: contents'><div id=dialog><div style='height: 50px; flex: none'></div>\
+	 <div style='flex: 1; overflow-y: auto'><div style='height: 2000px'></div></div></div></div></div>\
+	 <div id=help hidden>Dialog<div id=small hidden style='position: absolute; top: 0; height: 20%; width: 100%;\
+	 overflow-y: auto'><div style='height: 1000px'></div></div><div id=tall hidden style='height: 3000px'></div>\
+	 <div id=box hidden style='position: absolute; top: 0; height: 80%; width: 100%; overflow-y: auto'>\
+	 <div style='height: 100px; overflow-y: auto'><div style='height: 150px'></div></div>\
+	 <div style='height: 1900px'></div></div></div><script>both.scrollLeft = 1600</script>";
+
+#[test]
+#[ignore = "needs a browser"]
+fn screenshots_are_as_wide_as_the_screen() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(root.join("index.html"), SCROLLERS).unwrap();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		"[[scenario]]\nname = 'page'\npage = '/index.html'\nsteps = []\n\
+		 [[scenario]]\nname = 'whole'\npage = '/index.html'\nsteps = [{ click = '#open' }]\n\
+		 [[scenario]]\nname = 'screen'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#open' }]\n\
+		 [[scenario]]\nname = 'long'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#long' }]\n\
+		 [[scenario]]\nname = 'inner'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#inner' }]\n\
+		 [[scenario]]\nname = 'fifth'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#fifth' }]\n\
+		 [[scenario]]\nname = 'bottom'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#bottom' }]\n\
+		 [[scenario]]\nname = 'centered'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#centered' }]\n\
+		 [[scenario]]\nname = 'boxed'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#boxed' }]\n\
+		 [[scenario]]\nname = 'basis'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#basis' }]\n",
+	)
+	.unwrap();
+
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+
+	let read = |name: &str, file: &str| {
+		let dir = html_snap::scenario_snapshot_dir(name, &root.join("tests/snapshots"));
+
+		std::fs::read(dir.join(file)).unwrap()
+	};
+	let shot = |name: &str, file: &str| {
+		image::load_from_memory(&read(name, file))
+			.unwrap()
+			.to_rgb8()
+	};
+
+	for (file, width, height, scale) in [("desktop.png", 1280, 800, 1), ("mobile.png", 780, 1688, 2)]
+	{
+		let page = shot("page", file);
+		assert_eq!(page.width(), width, "{file}");
+		// Both areas that scroll down are there in full.
+		assert!(page.height() >= 1950 * scale, "{file}: {}", page.height());
+		// Still scrolled to the side, down to its last line.
+		for y in [30, 420] {
+			assert_eq!(page.get_pixel(10, y * scale).0, [0, 255, 0], "{file}");
+		}
+
+		assert!(shot("whole", file).height() >= 1950 * scale, "{file}");
+
+		let screen = shot("screen", file);
+		assert_eq!(screen.dimensions(), (width, height), "{file}");
+		for (x, y) in [(width / 2, 100), (width / 2, height - 5)] {
+			assert_eq!(screen.get_pixel(x, y).0, [0, 0, 255], "{file}");
+		}
+
+		// A dialog that scrolls is there to its end, and covers everything.
+		let long = shot("long", file);
+		assert_eq!(long.width(), width, "{file}");
+		let css = long.height() / scale;
+		assert!((3000..3050).contains(&css), "{file}: {css}");
+		assert_eq!(
+			long.get_pixel(width / 2, long.height() - 5).0,
+			[0, 0, 255],
+			"{file}"
+		);
+
+		// 2000px in a box of 80% of the screen, with a short list that stays short.
+		let css = shot("inner", file).height() / scale;
+		assert!((2495..2510).contains(&css), "{file}: {css}");
+
+		// 1000px in a fifth of the screen.
+		let css = shot("fifth", file).height() / scale;
+		assert!((4990..5020).contains(&css), "{file}: {css}");
+
+		// Taller than the screen, with a height in pixels, wherever it is anchored.
+		for name in ["bottom", "centered"] {
+			let image = shot(name, file);
+			let css = image.height() / scale;
+			assert!((3000..3050).contains(&css), "{file} {name}: {css}");
+			for y in [5, image.height() - 5] {
+				assert_eq!(
+					image.get_pixel(width / 2, y).0,
+					[0, 0, 255],
+					"{file} {name}"
+				);
+			}
+		}
+
+		// A box of 600px with 2050px in it, over a backdrop.
+		for name in ["boxed", "basis"] {
+			let boxed = shot(name, file);
+			let css = boxed.height() / scale;
+			assert!((2050..2060).contains(&css), "{file} {name}: {css}");
+			for y in [10, boxed.height() - 10] {
+				assert_eq!(boxed.get_pixel(width / 2, y).0, [0, 255, 0], "{file}");
+				assert_eq!(boxed.get_pixel(5, y).0, [0, 0, 255], "{file}");
+			}
+		}
+	}
+
+	assert_eq!(read("whole", "page.snap"), read("screen", "page.snap"));
+}
