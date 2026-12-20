@@ -40,21 +40,12 @@ Generates a PR description from local changes and creates the pull request on Gi
    - Use only bullet points, one short line per change.
    - e.g. "add ...", "fix ...", "update ...", "remove ...".
 
-6. **Write the changelog**
-   The release notes are made from this section of each merged PR (`.github/changelog.mjs`), so write it for those who use html-snap, in the style of https://github.com/heroesofcode/html-snap/releases/tag/v0.6.0.
-   - Only these headings, each only if it has items: `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`.
-   - Each item is a `- ` bullet that starts with a bold name, then what it does, why, how it was before, an example when it helps and its limits. Indent code blocks and other lines of the item by 2 spaces.
-   - Start the name of a breaking change with "Breaking," and say what to do about it.
-   - Do not add the link to the PR: it is added by itself.
-   - Leave out what users do not notice (CI, tests, refactors). If nothing is left, omit the whole section.
-   - If a later commit on the PR changes what users see, update the section with `gh pr edit` before merging.
-
-7. **Push and create the PR**
+6. **Push and create the PR**
    - Push the branch to the remote: `git push -u origin <branch>`.
    - Create the PR with `gh pr create` using `--title`, `--head`, `--base main` and `--body` with the generated description.
    - Return the PR URL to the user and say you are watching it.
 
-8. **Watch the pipeline and Cursor Bugbot, then merge**
+7. **Watch the pipeline and Cursor Bugbot, then merge**
    Keep watching until the PR is merged or you need the user; do not stop after opening it.
    - Wait for every check: `gh pr checks <n> --watch --interval 30`, run in the background (`run_in_background`), so you are called back when it ends.
    - Cursor Bugbot is installed on the repository when the PR gets a check whose name contains "Bugbot" (`gh pr checks <n>`) or a review or comment by `cursor[bot]`. It can start a few minutes after the other checks, so when it has not shown up yet, check again for up to about 10 minutes before taking it as not installed. When it is there, wait for its check to finish too.
@@ -74,12 +65,6 @@ Use this exact structure. Do NOT include a "Suggested Commit" section.
 - <topic 1>
 - <topic 2>
 - ...
-
-## 📝 Changelog
-
-### Added
-
-- **<name>:** <what it does, why, an example and its limits>
 
 ## 🔧 Type of Change
 
