@@ -178,7 +178,9 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
     for (const el of boxes) {
       set(el, { height: 'auto', 'max-height': 'none' });
       // In a column, the height can come from `flex-basis` too.
-      const parent = getComputedStyle(parentOf(el));
+      let box = parentOf(el);
+      while (getComputedStyle(box).display === 'contents') box = parentOf(box);
+      const parent = getComputedStyle(box);
       if (parent.display.includes('flex') && parent.flexDirection.startsWith('column')) {
         set(el, { 'flex-basis': 'auto' });
       }

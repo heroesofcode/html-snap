@@ -505,8 +505,8 @@ const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=devic
 	 <button id=boxed onclick='modal.hidden = false'>Boxed</button>\
 	 <button id=basis onclick=\"modal.hidden = false; modal.style.flexDirection = 'column';\
 	 dialog.style.cssText = 'height: auto; min-height: 0; flex: 0 0 600px'\">Basis</button>\
-	 <div id=modal hidden><div id=dialog><div style='height: 50px; flex: none'></div>\
-	 <div style='flex: 1; overflow-y: auto'><div style='height: 2000px'></div></div></div></div>\
+	 <div id=modal hidden><div style='display: contents'><div id=dialog><div style='height: 50px; flex: none'></div>\
+	 <div style='flex: 1; overflow-y: auto'><div style='height: 2000px'></div></div></div></div></div>\
 	 <div id=help hidden>Dialog<div id=small hidden style='position: absolute; top: 0; height: 20%; width: 100%;\
 	 overflow-y: auto'><div style='height: 1000px'></div></div><div id=tall hidden style='height: 3000px'></div>\
 	 <div id=box hidden style='position: absolute; top: 0; height: 80%; width: 100%; overflow-y: auto'>\
