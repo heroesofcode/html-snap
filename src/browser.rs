@@ -175,7 +175,14 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
   }
   // The box of the window has a height of its own: without it, start again.
   if (boxes?.length && !opened.length && hidden.get(main) >= before.get(main)) {
-    for (const el of boxes) set(el, { height: 'auto', 'max-height': 'none' });
+    for (const el of boxes) {
+      set(el, { height: 'auto', 'max-height': 'none' });
+      // In a column, the height can come from `flex-basis` too.
+      const parent = getComputedStyle(parentOf(el));
+      if (parent.display.includes('flex') && parent.flexDirection.startsWith('column')) {
+        set(el, { 'flex-basis': 'auto' });
+      }
+    }
     state.opened = boxes;
     state.hidden = new Map();
     return -2;

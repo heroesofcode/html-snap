@@ -503,6 +503,8 @@ const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=devic
 	 <button id=centered onclick=\"help.hidden = tall.hidden = false; help.style.cssText =\
 	 'inset: 50% auto auto 50%; width: 100%; height: 900px; transform: translate(-50%, -50%)'\">Centered</button>\
 	 <button id=boxed onclick='modal.hidden = false'>Boxed</button>\
+	 <button id=basis onclick=\"modal.hidden = false; modal.style.flexDirection = 'column';\
+	 dialog.style.cssText = 'height: auto; min-height: 0; flex: 0 0 600px'\">Basis</button>\
 	 <div id=modal hidden><div id=dialog><div style='height: 50px; flex: none'></div>\
 	 <div style='flex: 1; overflow-y: auto'><div style='height: 2000px'></div></div></div></div>\
 	 <div id=help hidden>Dialog<div id=small hidden style='position: absolute; top: 0; height: 20%; width: 100%;\
@@ -534,7 +536,9 @@ fn screenshots_are_as_wide_as_the_screen() {
 		 [[scenario]]\nname = 'centered'\npage = '/index.html'\nfull-page = false\n\
 		 steps = [{ click = '#centered' }]\n\
 		 [[scenario]]\nname = 'boxed'\npage = '/index.html'\nfull-page = false\n\
-		 steps = [{ click = '#boxed' }]\n",
+		 steps = [{ click = '#boxed' }]\n\
+		 [[scenario]]\nname = 'basis'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#basis' }]\n",
 	)
 	.unwrap();
 
@@ -605,12 +609,14 @@ fn screenshots_are_as_wide_as_the_screen() {
 		}
 
 		// A box of 600px with 2050px in it, over a backdrop.
-		let boxed = shot("boxed", file);
-		let css = boxed.height() / scale;
-		assert!((2050..2060).contains(&css), "{file}: {css}");
-		for y in [10, boxed.height() - 10] {
-			assert_eq!(boxed.get_pixel(width / 2, y).0, [0, 255, 0], "{file}");
-			assert_eq!(boxed.get_pixel(5, y).0, [0, 0, 255], "{file}");
+		for name in ["boxed", "basis"] {
+			let boxed = shot(name, file);
+			let css = boxed.height() / scale;
+			assert!((2050..2060).contains(&css), "{file} {name}: {css}");
+			for y in [10, boxed.height() - 10] {
+				assert_eq!(boxed.get_pixel(width / 2, y).0, [0, 255, 0], "{file}");
+				assert_eq!(boxed.get_pixel(5, y).0, [0, 0, 255], "{file}");
+			}
 		}
 	}
 
