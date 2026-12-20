@@ -53,6 +53,12 @@ fn site() -> String {
 				 <script>nav.onmouseenter = () => sub.hidden = false</script>"
 			}
 			"/search?q=ana" => "<p>Results for ana</p>",
+			// Taller than the screen, with a scrollbar, and a menu at its center.
+			"/hover" => {
+				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
+				 #nav { position: absolute; top: 1500px; left: calc(50% - 4px); width: 8px; height: 8px; background: blue } \
+				 #nav:hover { background: red }</style><div id=nav></div>"
+			}
 			"/mobile-away" => {
 				"<meta name=viewport content='width=device-width'><p>Here</p>\
 				 <script>if (innerWidth < 600) location = 'http://127.0.0.1:1/'</script>"
@@ -225,6 +231,25 @@ fn hovers_and_presses_keys() {
 	let (ok, text) = run(root, &["--accept"]);
 	assert!(ok, "{text}");
 	assert!(snap().contains("Results for ana"), "{}", snap());
+
+	// Only CSS knows the mouse is there, and the screenshot must still show it.
+	for full_page in [true, false] {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!(
+				"url = '{site}'\n[[scenario]]\nname = 'hover'\npage = '/hover'\nfull-page = {full_page}\n\
+				 steps = [{{ hover = '#nav' }}]\n"
+			),
+		)
+		.unwrap();
+		let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+		assert!(ok, "{text}");
+
+		let dir = html_snap::scenario_snapshot_dir("hover", &root.join("tests/snapshots"));
+		let png = image::open(dir.join("desktop.png")).unwrap().to_rgb8();
+		let red = png.pixels().filter(|p| p.0 == [255, 0, 0]).count();
+		assert!(red > 0, "full-page = {full_page}: the menu is not hovered");
+	}
 
 	config("{ press = 'Entr' }");
 	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);

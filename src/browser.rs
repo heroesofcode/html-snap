@@ -502,6 +502,7 @@ impl Browser {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
 			requests: Arc::default(),
+			hovered: Mutex::default(),
 		};
 		page.emulate(device)?;
 		page.load(url)?;
@@ -517,6 +518,7 @@ impl Browser {
 		let page = Page {
 			tab: context.new_tab().map_err(err)?,
 			requests: Arc::default(),
+			hovered: Mutex::default(),
 		};
 		page.emulate(device)?;
 		page.enter(world, url)?;
@@ -848,12 +850,14 @@ impl Page {
 			Step::Click { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
 				element.click().map_err(err)?;
+				*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
 				Ok(())
 			}
 			Step::Hover { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
 				element.move_mouse_over().map_err(err)?;
+				*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = Some(selector.clone());
 
 				Ok(())
 			}
@@ -974,6 +978,8 @@ pub(crate) struct Page {
 	tab: Arc<Tab>,
 	/// Requests in progress, for pages served at a URL.
 	requests: Arc<Mutex<HashSet<String>>>,
+	/// The element of the last `hover`, while the mouse is still over it.
+	hovered: Mutex<Option<String>>,
 }
 
 impl Drop for Page {
@@ -992,6 +998,7 @@ impl Page {
 	/// content clipped with `overflow: hidden` stays hidden.
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
+		self.hover_again();
 		let shot = self
 			.content_size()
 			.and_then(|(w, h)| self.capture(Some((w, h))));
@@ -1052,7 +1059,23 @@ impl Page {
 			resize(height)?;
 		}
 
+		self.hover_again();
 		self.capture(None)
+	}
+
+	/// Moves the mouse over the element of the last `hover` again: hiding the
+	/// scrollbars or resizing the page for a screenshot can move it away, and
+	/// close a menu opened with `:hover`. Not if it is gone.
+	fn hover_again(&self) {
+		let hovered = self
+			.hovered
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.clone();
+
+		if let Some(element) = hovered.and_then(|selector| self.tab.find_element(&selector).ok()) {
+			let _ = element.move_mouse_over();
+		}
 	}
 
 	/// Content scrolled inside an element (`body`, a `div`, also inside shadow
