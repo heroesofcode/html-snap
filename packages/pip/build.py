@@ -1,8 +1,8 @@
 """Makes the Python wheels from the files of a release:
 
-    python pip/build.py <folder with the html-snap-*.tar.gz and .zip files>
+    python packages/pip/build.py <folder with the html-snap-*.tar.gz and .zip files>
 
-They go to pip/dist, one per system, with the version in Cargo.toml. A wheel is
+They go to packages/pip/dist, one per system, with the version in Cargo.toml. A wheel is
 a zip file: https://packaging.python.org/specifications/binary-distribution-format/
 """
 
@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = HERE.parent.parent
 DIST = HERE / "dist"
 
 # The Linux executables are static: they run with glibc and with musl (Alpine).
@@ -103,7 +103,7 @@ def build(files: Path, version: str, target: str, platforms: list[str]) -> None:
 
 def main() -> None:
     if len(sys.argv) != 2:
-        sys.exit("usage: python pip/build.py <folder with the files of a release>")
+        sys.exit("usage: python packages/pip/build.py <folder with the files of a release>")
 
     cargo = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
     version = re.search(r'^version = "(.+)"$', cargo, re.MULTILINE).group(1)

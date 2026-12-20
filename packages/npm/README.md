@@ -6,7 +6,7 @@
 - `build.mjs`: makes all the packages, in `dist/`
 - `publish.mjs`: publishes them
 
-The [Executables](../.github/workflows/executables.yml) workflow makes and tries them, and the [Release](../.github/workflows/release-plz.yml) one publishes them on each release, once it is set up.
+The [Executables](../../.github/workflows/executables.yml) workflow makes and tries them, and the [Release](../../.github/workflows/release-plz.yml) one publishes them on each release, once it is set up.
 
 ## First time
 
@@ -14,9 +14,9 @@ npm only lets GitHub Actions publish a package that exists, so the first version
 
 ```sh
 gh release download v<version> --dir files
-node npm/build.mjs files
+node packages/npm/build.mjs files
 npm login
-node npm/publish.mjs
+node packages/npm/publish.mjs
 ```
 
 Then, on npmjs.com, in the settings of each of the 6 packages, add a trusted publisher: GitHub Actions, repository `heroesofcode/html-snap`, workflow `release-plz.yml`. In "Allowed actions", also allow `npm publish`: by default only `npm stage publish` is, which waits for someone to approve each version.

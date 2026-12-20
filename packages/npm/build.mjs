@@ -1,15 +1,15 @@
 // Makes the npm packages from the files of a release:
 //
-//   node npm/build.mjs <folder with the html-snap-*.tar.gz and .zip files>
+//   node packages/npm/build.mjs <folder with the html-snap-*.tar.gz and .zip files>
 //
-// They go to npm/dist, one folder each, with the version in Cargo.toml.
+// They go to packages/npm/dist, one folder each, with the version in Cargo.toml.
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const root = join(here, "..");
+const root = join(here, "../..");
 const dist = join(here, "dist");
 
 const SYSTEMS = [
@@ -21,7 +21,7 @@ const SYSTEMS = [
 ];
 
 if (!process.argv[2]) {
-  console.error("usage: node npm/build.mjs <folder with the files of a release>");
+  console.error("usage: node packages/npm/build.mjs <folder with the files of a release>");
   process.exit(1);
 }
 
@@ -73,4 +73,4 @@ cpSync(join(here, "html-snap"), folder, { recursive: true });
 copyFileSync(join(root, "LICENSE"), join(folder, "LICENSE"));
 copyFileSync(join(root, "README.md"), join(folder, "README.md"));
 writeJson(join(folder, "package.json"), main);
-console.log(`npm/dist: html-snap ${version} and ${SYSTEMS.length} packages with executables`);
+console.log(`packages/npm/dist: html-snap ${version} and ${SYSTEMS.length} packages with executables`);

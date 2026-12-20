@@ -1,6 +1,8 @@
 # html-snap
 
 [![crates.io](https://img.shields.io/crates/v/html-snap.svg)](https://crates.io/crates/html-snap)
+[![npm](https://img.shields.io/npm/v/html-snap.svg)](https://www.npmjs.com/package/html-snap)
+[![PyPI](https://img.shields.io/pypi/v/html-snap.svg)](https://pypi.org/project/html-snap/)
 [![docs.rs](https://img.shields.io/docsrs/html-snap)](https://docs.rs/html-snap)
 [![site](https://img.shields.io/badge/site-html--snap-orange)](https://heroesofcode.github.io/html-snap/)
 

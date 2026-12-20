@@ -1,4 +1,4 @@
-// Publishes the packages in npm/dist, made by build.mjs. Versions already
+// Publishes the packages in packages/npm/dist, made by build.mjs. Versions already
 // published are skipped, so it can run again after a failure.
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
