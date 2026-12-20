@@ -21,14 +21,20 @@ function* scan(text) {
 }
 
 function changelogOf(body) {
-  const text = body.replaceAll("\r\n", "\n").replace(/<!-- CURSOR_SUMMARY -->[^]*/, "");
+  const text = body
+    .replaceAll("\r\n", "\n")
+    .replace(/<!-- CURSOR_SUMMARY -->[^]*/, "")
+    // Comments go, but not the ones shown in code.
+    .replace(/^[ \t]*(`{3,}|~{3,}).*\n[^]*?^[ \t]*\1[`~]*[ \t]*$|`[^`\n]+`|<!--[^]*?-->/gm, part =>
+      part.startsWith("<!--") ? "" : part,
+    );
   const lines = [];
   let inside = false;
   for (const [line, code] of scan(text)) {
     if (!code && /^##?\s/.test(line)) inside = /^##\s+(\S+\s+)?Changelog\s*$/.test(line);
     else if (inside && (code || !line.startsWith("🤖 Generated with"))) lines.push(line);
   }
-  return lines.join("\n").replace(/<!--[^]*?-->/g, "").trim();
+  return lines.join("\n").trim();
 }
 
 function addItems(groups, number, text) {
@@ -60,12 +66,14 @@ function render({ number, lines }) {
 const last = run("git", "describe", "--tags", "--abbrev=0", "--match", "v*");
 const groups = new Map(GROUPS.map(name => [name, []]));
 
-for (const subject of run("git", "log", "--reverse", "--format=%s", `${last}..HEAD`).split("\n")) {
+for (const commit of run("git", "log", "--reverse", "--format=%B%x00", `${last}..HEAD`).split("\0")) {
+  const message = commit.trim();
+  const subject = message.split("\n")[0];
   const number = Number(subject.match(/\(#(\d+)\)$/)?.[1]);
   if (!number) continue;
   const text = changelogOf(run("gh", "pr", "view", String(number), "--repo", repo, "--json", "body", "--jq", ".body"));
   if (text) addItems(groups, number, text);
-  else if (/^(feat|fix)\b|^\w+(\(.*?\))?!:/.test(subject)) {
+  else if (/^(feat|fix)\b|^\w+(\(.*?\))?!:|^BREAKING[ -]CHANGE:/m.test(message)) {
     console.log(`::warning::#${number} has no changelog in its description: ${subject}`);
   }
 }
@@ -86,7 +94,7 @@ if (!version || `v${version}` === last) throw new Error(`CHANGELOG.md has no ver
 
 const from = start.index + start[0].length;
 const to = next?.index ?? file.length;
-// An introduction written by hand stays.
+// An introduction written by hand stays, until release-plz makes the version again.
 const intro = file.slice(from, to).split(/^### /m)[0].trim();
 const link = `**Full Changelog**: https://github.com/${repo}/compare/${last}...v${version}`;
 const section = [intro, ...sections, link].filter(Boolean).join("\n\n");
