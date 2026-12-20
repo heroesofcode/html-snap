@@ -4,9 +4,38 @@ All notable changes to this project are documented here.
 
 ## [0.7.0](https://github.com/heroesofcode/html-snap/compare/v0.6.0...v0.7.0) - 2026-12-20
 
-### Bug Fixes
+html-snap 0.7.0 fixes screenshots that came out wider than the device, and adds `full-page = false` to [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios#only-the-screen), for dialogs that showed up in the middle of the page. If you build a `Scenario` in Rust, there is one breaking change.
 
-- [**breaking**] screenshots wider than the screen, and dialogs in the middle of the page ([#45](https://github.com/heroesofcode/html-snap/pull/45))
+### Added
+
+- **`full-page = false` in a scenario:** the screenshots are only of what is on the screen when the steps end, as the person sees it. Before, they were always of the whole page, and a dialog or anything else with `position: fixed` showed up in the middle of it:
+  ```toml
+  [[scenario]]
+  name = "help"
+  page = "/site/index.html"
+  full-page = false
+  steps = [{ click = "#open-help" }]
+  ```
+  If a dialog covers the screen and scrolls, it is captured whole, down to its end, up to 16,384 pixels of the image. Without this setting, scenarios still capture the whole page. The text snapshot is the same either way, so a scenario you already have does not take new screenshots by itself: use `--accept`. ([#45](https://github.com/heroesofcode/html-snap/pull/45))
+
+### Changed
+
+- **Breaking, `Scenario::full_page`:** for those who use html-snap as a Rust library, `Scenario` has a new public field. Add `full_page: true` where you build one to keep the screenshots of the whole page:
+  ```rust
+  Scenario {
+      name: "help".into(),
+      url: "http://localhost:8000/".into(),
+      steps,
+      full_page: true,
+  }
+  ```
+  `html-snap.toml` needs no change. ([#45](https://github.com/heroesofcode/html-snap/pull/45))
+
+### Fixed
+
+- **Screenshots wider than the device:** an area that scrolls sideways, such as a wide table, was opened to its full width and made the whole screenshot wider than the screen. Now it is captured as it is on the screen, so the part you have to scroll sideways to see is not in the image. Areas that scroll down are still captured in full. ([#45](https://github.com/heroesofcode/html-snap/pull/45))
+
+**Full Changelog**: https://github.com/heroesofcode/html-snap/compare/v0.6.0...v0.7.0
 
 ## [0.6.0](https://github.com/heroesofcode/html-snap/compare/v0.5.0...v0.6.0) - 2026-12-19
 
