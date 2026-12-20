@@ -48,37 +48,36 @@ const EXPAND_SCROLLERS_JS: &str = r#"(() => {
   walk(document);
 
   const need = new Map();
-  const mark = (el, x, y, own) => {
-    const n = need.get(el) || { x: false, y: false, ownY: false };
-    n.x = n.x || x;
-    n.y = n.y || y;
-    n.ownY = n.ownY || (own && y);
-    need.set(el, n);
-  };
+  const wide = new Set();
   for (const el of all) {
     if (el === document.documentElement || el === document.scrollingElement) continue;
     const s = getComputedStyle(el);
     const x = scrolls(s.overflowX) && el.scrollWidth > el.clientWidth;
     const y = scrolls(s.overflowY) && el.scrollHeight > el.clientHeight;
-    if (!x && !y) continue;
-    mark(el, x, y, true);
-    for (let p = parentOf(el); p; p = parentOf(p)) mark(p, x, y, false);
+    if (x) wide.add(el);
+    if (!y) continue;
+    need.set(el, true);
+    for (let p = parentOf(el); p; p = parentOf(p)) if (!need.has(p)) need.set(p, false);
   }
 
   const saved = [];
-  for (const [el, n] of need) {
+  for (const [el, own] of need) {
+    saved.push([el, el.getAttribute('style'), el.scrollLeft, el.scrollTop]);
+    // Scrolls sideways too: it grows to its content but keeps its `overflow`,
+    // and with it how far it is scrolled to the side.
+    if (wide.has(el)) {
+      el.style.setProperty('min-height', 'max-content', 'important');
+      continue;
+    }
     const s = getComputedStyle(el);
-    // An axis that clipped keeps clipping: `hidden` becomes `clip`, because
-    // `visible` next to `hidden` would compute to `auto`. Any other axis
+    // A width that clipped keeps clipping: `hidden` becomes `clip`, because
+    // `visible` next to `hidden` would compute to `auto`. Anything else
     // (`visible`, `auto`, `scroll`) becomes `visible`, so the page (html and
     // body included) still scrolls and is measured in full.
     const clips = v => v === 'hidden' || v === 'clip';
-    const ox = n.x || !clips(s.overflowX) ? 'visible' : 'clip';
-    const oy = n.y || !clips(s.overflowY) ? 'visible' : 'clip';
-    saved.push([el, el.getAttribute('style'), el.scrollLeft, el.scrollTop]);
-    el.style.setProperty('overflow-x', ox, 'important');
-    el.style.setProperty('overflow-y', oy, 'important');
-    if (n.ownY) {
+    el.style.setProperty('overflow-x', clips(s.overflowX) ? 'clip' : 'visible', 'important');
+    el.style.setProperty('overflow-y', 'visible', 'important');
+    if (own) {
       el.style.setProperty('height', 'auto', 'important');
       el.style.setProperty('max-height', 'none', 'important');
     }
@@ -99,6 +98,59 @@ const RESTORE_SCROLLERS_JS: &str = r#"(() => {
   }
   delete window.__htmlSnapSaved;
 })()"#;
+
+/// How much taller the screen must be for a window that covers it to show more
+/// of what it scrolls: 0 if it shows everything, -1 if the last time did not
+/// help. See [`Page::screen_screenshot`].
+const MISSING_HEIGHT_JS: &str = r#"(async () => {
+  await new Promise(done => setTimeout(done, 50));
+  const { clientWidth: width, clientHeight: height } = document.documentElement;
+  const covers = el => {
+    const r = el.getBoundingClientRect();
+    return getComputedStyle(el).position === 'fixed'
+      && r.left <= 0 && r.top <= 0 && r.right >= width && r.bottom >= height;
+  };
+  let el = document.elementFromPoint(width / 2, height / 2);
+  while (el && el.shadowRoot) {
+    const inner = el.shadowRoot.elementFromPoint(width / 2, height / 2);
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+  let cover = null;
+  for (; el; el = el.parentElement || el.getRootNode().host) if (covers(el)) cover = el;
+  if (!cover) return 0;
+
+  const all = [cover];
+  const walk = root => {
+    for (const el of root.querySelectorAll('*')) {
+      all.push(el);
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  if (cover.shadowRoot) walk(cover.shadowRoot);
+  walk(cover);
+
+  const before = window.__htmlSnapHidden || new Map();
+  const hidden = new Map();
+  let missing = Infinity;
+  let helped = before.size === 0;
+  for (const el of all) {
+    const scrolls = ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY);
+    const now = scrolls ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+    const last = before.get(el);
+    if (last !== undefined && now < last) helped = true;
+    if (!now) continue;
+    hidden.set(el, now);
+    // One with a height of its own, such as a short list, stays as it is.
+    if (last === undefined || now < last) missing = Math.min(missing, now);
+  }
+  window.__htmlSnapHidden = hidden;
+  if (!helped) return -1;
+  return missing === Infinity ? 0 : missing;
+})()"#;
+
+/// The tallest screenshot of a window, in pixels of the image.
+const MAX_HEIGHT: f64 = 16_384.0;
 
 /// How long a page served at a URL may take to load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -847,14 +899,16 @@ impl Drop for Page {
 impl Page {
 	/// PNG screenshot of the whole page, including what is below the fold.
 	///
-	/// Content that scrolls inside an element (`body`, a `div`, a web component)
-	/// is captured too: those elements are expanded on the axis that scrolls for
-	/// the capture and restored afterwards, so the layout around them can differ
-	/// from what the device shows. Content clipped with `overflow: hidden` stays
-	/// hidden.
+	/// Content that scrolls down inside an element (`body`, a `div`, a web
+	/// component) is captured too: those elements are expanded for the capture and
+	/// restored afterwards, so the layout around them can differ from what the
+	/// device shows. Content that scrolls sideways stays as on the screen, and
+	/// content clipped with `overflow: hidden` stays hidden.
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
-		let shot = self.content_size().and_then(|(w, h)| self.capture(w, h));
+		let shot = self
+			.content_size()
+			.and_then(|(w, h)| self.capture(Some((w, h))));
 
 		if expanded {
 			let restored = self.eval(RESTORE_SCROLLERS_JS);
@@ -868,13 +922,54 @@ impl Page {
 		shot
 	}
 
+	/// PNG screenshot of what is on the screen of `device`, where the page is
+	/// scrolled to. If a window with `position: fixed` covers it and scrolls, the
+	/// screen gets taller until all of it shows, and is left like that.
+	pub(crate) fn screen_screenshot(&self, device: Device) -> Result<Vec<u8>> {
+		let (width, screen, scale) = device.viewport();
+		let max = (MAX_HEIGHT / scale) as u32;
+		let resize = |height: u32| {
+			let mut metrics = metrics_override(width, height, scale, device == Device::Mobile);
+			metrics.screen_height = Some(screen);
+
+			self.tab.call_method(metrics).map(|_| ()).map_err(err)
+		};
+		let (mut height, mut last) = (screen, screen);
+
+		// A window of 80% of the screen takes a few times to show everything.
+		for _ in 0..20 {
+			let missing = self
+				.tab
+				.evaluate(MISSING_HEIGHT_JS, true)
+				.map_err(err)?
+				.value
+				.and_then(|v| v.as_f64())
+				.unwrap_or(0.0);
+
+			if missing < 0.0 {
+				resize(last)?;
+				break;
+			}
+
+			if missing == 0.0 || height >= max {
+				break;
+			}
+
+			last = height;
+			height = height.saturating_add(missing.ceil() as u32).min(max);
+			resize(height)?;
+		}
+
+		self.capture(None)
+	}
+
 	/// Content scrolled inside an element (`body`, a `div`, also inside shadow
 	/// roots) is only painted within that element. Each element that really
-	/// scrolls (`overflow: auto` or `scroll`, with more content than fits) is
-	/// opened on the axis that scrolls, and its ancestors stop clipping that axis,
-	/// so its whole content is laid out in the page. The other axis keeps
-	/// clipping if it did (`hidden` becomes the equivalent `clip`). Styles and
-	/// scroll offsets are saved and put back by [`RESTORE_SCROLLERS_JS`].
+	/// scrolls down (`overflow: auto` or `scroll`, with more content than fits) is
+	/// opened to its full height, and its ancestors stop clipping theirs, so its
+	/// whole content is laid out in the page. Widths are not opened, which would
+	/// make the page wider than the device. Styles and scroll offsets are saved
+	/// and put back by [`RESTORE_SCROLLERS_JS`].
 	/// Returns whether anything was changed.
 	fn expand_scrollers(&self) -> Result<bool> {
 		let n = self
@@ -928,13 +1023,14 @@ impl Page {
 		Ok((width, height))
 	}
 
-	fn capture(&self, width: f64, height: f64) -> Result<Vec<u8>> {
+	/// The page from its top, in `size`, or what is on the screen.
+	fn capture(&self, size: Option<(f64, f64)>) -> Result<Vec<u8>> {
 		let data = self
 			.tab
 			.call_method(CaptureScreenshot {
 				format: Some(CaptureScreenshotFormatOption::Png),
 				quality: None,
-				clip: Some(Viewport {
+				clip: size.map(|(width, height)| Viewport {
 					x: 0.0,
 					y: 0.0,
 					width,
@@ -942,7 +1038,7 @@ impl Page {
 					scale: 1.0,
 				}),
 				from_surface: Some(true),
-				capture_beyond_viewport: Some(true),
+				capture_beyond_viewport: Some(size.is_some()),
 				optimize_for_speed: None,
 			})
 			.map_err(err)?

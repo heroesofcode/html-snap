@@ -482,3 +482,91 @@ fn blocks_other_sites() {
 	let asked = asked.lock().unwrap();
 	assert!(asked.len() >= 7, "{asked:?}");
 }
+
+/// Boxes of solid colors, to find them in the screenshots.
+const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=device-width, initial-scale=1'>\
+	 <style>body { margin: 0 } #rows { height: 100px; overflow-y: auto } #rows div { height: 500px }\
+	 #both { height: 100px; overflow: auto } #both div { width: 3000px; height: 400px;\
+	 background: linear-gradient(to right, red 1500px, lime 1500px) }\
+	 #table { overflow-x: auto } #table div { width: 3000px; height: 50px }\
+	 #end { height: 1000px } #help { position: fixed; inset: 0; background: blue; overflow-y: auto }\
+	 #help[hidden] { display: none }</style>\
+	 <div id=both><div></div></div><div id=rows><div></div></div><div id=table><div></div></div>\
+	 <div id=end></div><button id=open onclick='help.hidden = false'>Help</button>\
+	 <button id=long onclick='help.hidden = false; tall.hidden = false'>Long</button>\
+	 <button id=inner onclick='help.hidden = false; box.hidden = false'>Inner</button>\
+	 <div id=help hidden>Dialog<div id=tall hidden style='height: 3000px'></div>\
+	 <div id=box hidden style='position: absolute; top: 0; height: 80%; width: 100%; overflow-y: auto'>\
+	 <div style='height: 100px; overflow-y: auto'><div style='height: 150px'></div></div>\
+	 <div style='height: 1900px'></div></div></div><script>both.scrollLeft = 1600</script>";
+
+#[test]
+#[ignore = "needs a browser"]
+fn screenshots_are_as_wide_as_the_screen() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(root.join("index.html"), SCROLLERS).unwrap();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		"[[scenario]]\nname = 'page'\npage = '/index.html'\nsteps = []\n\
+		 [[scenario]]\nname = 'whole'\npage = '/index.html'\nsteps = [{ click = '#open' }]\n\
+		 [[scenario]]\nname = 'screen'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#open' }]\n\
+		 [[scenario]]\nname = 'long'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#long' }]\n\
+		 [[scenario]]\nname = 'inner'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#inner' }]\n",
+	)
+	.unwrap();
+
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+
+	let read = |name: &str, file: &str| {
+		let dir = html_snap::scenario_snapshot_dir(name, &root.join("tests/snapshots"));
+
+		std::fs::read(dir.join(file)).unwrap()
+	};
+	let shot = |name: &str, file: &str| {
+		image::load_from_memory(&read(name, file))
+			.unwrap()
+			.to_rgb8()
+	};
+
+	for (file, width, height, scale) in [("desktop.png", 1280, 800, 1), ("mobile.png", 780, 1688, 2)]
+	{
+		let page = shot("page", file);
+		assert_eq!(page.width(), width, "{file}");
+		// Both areas that scroll down are there in full.
+		assert!(page.height() >= 1950 * scale, "{file}: {}", page.height());
+		// Still scrolled to the side, down to its last line.
+		for y in [10, 380] {
+			assert_eq!(page.get_pixel(10, y * scale).0, [0, 255, 0], "{file}");
+		}
+
+		assert!(shot("whole", file).height() >= 1950 * scale, "{file}");
+
+		let screen = shot("screen", file);
+		assert_eq!(screen.dimensions(), (width, height), "{file}");
+		for (x, y) in [(width / 2, 100), (width / 2, height - 5)] {
+			assert_eq!(screen.get_pixel(x, y).0, [0, 0, 255], "{file}");
+		}
+
+		// A dialog that scrolls is there to its end, and covers everything.
+		let long = shot("long", file);
+		assert_eq!(long.width(), width, "{file}");
+		let css = long.height() / scale;
+		assert!((3000..3050).contains(&css), "{file}: {css}");
+		assert_eq!(
+			long.get_pixel(width / 2, long.height() - 5).0,
+			[0, 0, 255],
+			"{file}"
+		);
+
+		// 2000px in a box of 80% of the screen, with a short list that stays short.
+		let css = shot("inner", file).height() / scale;
+		assert!((2495..2510).contains(&css), "{file}: {css}");
+	}
+
+	assert_eq!(read("whole", "page.snap"), read("screen", "page.snap"));
+}

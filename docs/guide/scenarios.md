@@ -51,6 +51,20 @@ steps = [{ click = "button[type=submit]" }]
 - What was typed in a field is in the screenshots, but not in the text snapshot.
 - A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.
 
+## Only the screen
+
+The screenshots are of the whole page. A dialog or anything else with `position: fixed` then shows up in the middle of it. With `full-page = false`, they are only of what is on the screen when the steps end, as the person sees it. If a dialog covers the screen and scrolls, it is captured whole, down to its end:
+
+```toml
+[[scenario]]
+name = "help"
+page = "/site/index.html"
+full-page = false
+steps = [{ click = "#open-help" }]
+```
+
+The text snapshot is the same either way. To take the screenshots of a scenario you already have again, use `--accept`.
+
 ## The same every day
 
 A page that shows today's date or loads data from an API changes without you changing it. At the top of `html-snap.toml`, before the first `[[scenario]]`:

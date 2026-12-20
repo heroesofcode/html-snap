@@ -114,6 +114,9 @@ pub struct Scenario {
 	/// The page it starts at.
 	pub url: String,
 	pub steps: Vec<Step>,
+	/// Whether the screenshots are of the whole page, or only of what is on the
+	/// screen after the steps. A window that covers the screen is always whole.
+	pub full_page: bool,
 }
 
 impl UrlChecker {
@@ -181,7 +184,7 @@ impl UrlChecker {
 			Ok(parsed) => {
 				let dir = snapshots.join(subdir(&parsed));
 
-				self.check_steps(&parsed, &[], &dir, devices, mode)
+				self.check_steps(&parsed, &[], true, &dir, devices, mode)
 			}
 			Err(msg) => UrlCheck::failed(msg),
 		}
@@ -200,7 +203,14 @@ impl UrlChecker {
 		let dir = scenario_snapshot_dir(&scenario.name, snapshots);
 
 		match parse(&scenario.url) {
-			Ok(url) => self.check_steps(&url, &scenario.steps, &dir, devices, mode),
+			Ok(url) => self.check_steps(
+				&url,
+				&scenario.steps,
+				scenario.full_page,
+				&dir,
+				devices,
+				mode,
+			),
 			Err(msg) => UrlCheck::failed(msg),
 		}
 		.page
@@ -210,6 +220,7 @@ impl UrlChecker {
 		&self,
 		url: &Url,
 		steps: &[Step],
+		full_page: bool,
 		dir: &Path,
 		devices: &[Device],
 		mode: UpdateMode,
@@ -242,7 +253,10 @@ impl UrlChecker {
 		let mut shots = Vec::new();
 
 		if changed && devices.contains(&Device::Desktop) {
-			shots.push((Device::Desktop, self.screenshot(&desktop)));
+			shots.push((
+				Device::Desktop,
+				self.screenshot(&desktop, Device::Desktop, full_page),
+			));
 		}
 
 		drop(desktop);
@@ -251,14 +265,17 @@ impl UrlChecker {
 			if steps.is_empty() {
 				if changed {
 					let page = browser.open_url(url, device, &self.world);
-					shots.push((device, page.and_then(|page| self.screenshot(&page))));
+					shots.push((
+						device,
+						page.and_then(|page| self.screenshot(&page, device, full_page)),
+					));
 				}
 
 				continue;
 			}
 
 			match self.open(&browser, url, steps, device) {
-				Ok(page) if changed => shots.push((device, self.screenshot(&page))),
+				Ok(page) if changed => shots.push((device, self.screenshot(&page, device, full_page))),
 				Ok(_) => {}
 				Err(msg) => {
 					// The desktop text matches again: what was pending is stale.
@@ -316,7 +333,7 @@ impl UrlChecker {
 		Ok(page)
 	}
 
-	fn screenshot(&self, page: &Page) -> crate::Result<Vec<u8>> {
+	fn screenshot(&self, page: &Page, device: Device, full_page: bool) -> crate::Result<Vec<u8>> {
 		// One rule each: an invalid one would drop the others.
 		let hide: String = self
 			.ignore
@@ -324,7 +341,12 @@ impl UrlChecker {
 			.map(|s| format!("{s} {{ visibility: hidden !important; }} "))
 			.collect();
 		page.stabilize(&hide)?;
-		page.full_screenshot()
+
+		if full_page {
+			page.full_screenshot()
+		} else {
+			page.screen_screenshot(device)
+		}
 	}
 }
 

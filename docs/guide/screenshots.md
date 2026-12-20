@@ -12,6 +12,8 @@ The page opens in a headless browser, JavaScript runs, and the whole page is cap
 When a page changed, the [diff image](/guide/review#see-what-broke) shows what changed on screen.
 
 - Screenshots never fail the check: they depend on the system and its fonts. The [text snapshot](/guide/text-snapshots) decides.
+- An area that scrolls down inside the page is captured in full. One that scrolls sideways, such as a wide table, is captured as it is on the screen.
+- In a scenario, [`full-page = false`](/guide/scenarios#only-the-screen) captures only the screen, or the whole dialog that covers it.
 - For mobile, the page needs `<meta name="viewport" content="width=device-width, initial-scale=1">`, as on a real phone.
 
 ## Example
