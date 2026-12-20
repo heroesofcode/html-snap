@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [0.7.0](https://github.com/heroesofcode/html-snap/compare/v0.6.0...v0.7.0) - 2026-12-20
+
+### Bug Fixes
+
+- [**breaking**] screenshots wider than the screen, and dialogs in the middle of the page ([#45](https://github.com/heroesofcode/html-snap/pull/45))
+
 ## [0.6.0](https://github.com/heroesofcode/html-snap/compare/v0.5.0...v0.6.0) - 2026-12-19
 
 html-snap 0.6.0 runs [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) on the `.html` files of your project, with no server to start. It also adds two settings, `date` and `offline`, for pages that show today's date or load data from an API.
