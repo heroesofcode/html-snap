@@ -46,10 +46,24 @@ steps = [{ click = "button[type=submit]" }]
 | `{ click = "button" }` | Click an element |
 | `{ wait-for = ".error" }` | Wait for an element to appear |
 
-- Elements are found with CSS selectors. The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
+- Elements are found with CSS selectors, or with `@` and their `data-testid`. The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
 - After each step, html-snap waits until the page has no request in progress and stops changing. `wait-for` is for what comes later than that, and to be sure that the right screen is checked.
 - What was typed in a field is in the screenshots, but not in the text snapshot.
 - A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.
+
+## Names for the elements
+
+A selector such as `[onclick='addSection()']` breaks when the code changes, even if the page looks the same. Give the element a `data-testid` and write it after `@`:
+
+```html
+<button onclick="addSection()" data-testid="add-section">Add</button>
+```
+
+```toml
+steps = [{ click = "@add-section" }]
+```
+
+`@add-section` is `[data-testid="add-section"]`. The attribute is only there for the tests, as in Testing Library, Playwright and Cypress, so a change of class or `id` for the CSS does not break the scenario.
 
 ## Only the screen
 

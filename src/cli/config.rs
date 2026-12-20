@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
 use html_snap::Step;
 use serde::Deserialize;
 use toml::Value;
@@ -88,14 +89,27 @@ impl Scenario {
 			.steps
 			.iter()
 			.enumerate()
-			.map(|(i, step)| {
-				step.step().with_context(|| {
+			.map(|(i, config)| {
+				let step = config.step().with_context(|| {
 					format!(
 						"step {} of scenario {:?} must be one of: {{ fill = \"<selector>\", with = \"<text>\" }}, {{ click = \"<selector>\" }}, {{ wait-for = \"<selector>\" }}",
 						i + 1,
 						self.name
 					)
-				})
+				})?;
+
+				if [&config.fill, &config.click, &config.wait_for]
+					.iter()
+					.any(|selector| selector.as_deref() == Some("@"))
+				{
+					bail!(
+						"step {} of scenario {:?}: write the data-testid after @, such as \"@submit\"",
+						i + 1,
+						self.name
+					);
+				}
+
+				Ok(step)
 			})
 			.collect()
 	}
@@ -241,7 +255,7 @@ mod tests {
 	fn reads_scenarios() {
 		let config = Config::parse(
 			"[[scenario]]\nname = 'a'\npage = '/login'\nsteps = [\n  { fill = '#user', with = 'x' },\n  \
-			 { click = 'button' },\n  { wait-for = '.error' },\n]\n",
+			 { click = 'button' },\n  { wait-for = '@error' },\n]\n",
 		)
 		.unwrap();
 
@@ -256,7 +270,7 @@ mod tests {
 					selector: "button".into()
 				},
 				Step::WaitFor {
-					selector: ".error".into()
+					selector: "@error".into()
 				},
 			]
 		);
@@ -290,6 +304,7 @@ mod tests {
 			scenario("a", "/", "{ click = 'a', wait-for = 'b' }"),
 			scenario("a", "/", "{ press = 'a' }"),
 			scenario("a", "/", "{}"),
+			scenario("a", "/", "{ click = '@' }"),
 			format!("{ok}{ok}"),
 		] {
 			assert!(Config::parse(&text).is_err(), "{text}");

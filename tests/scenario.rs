@@ -21,7 +21,7 @@ fn site() -> String {
 			}
 			"/login?user=ana&role=b" => "<p class=error>Wrong password</p>",
 			"/app" => {
-				"<input id=name><button id=save>Save</button><p class=error hidden>Name is required</p>\
+				"<input id=name data-testid=name><button id=save>Save</button><p class=error hidden>Name is required</p>\
 				 <p class=done hidden></p><script>\
 				 let name = ''; const $ = s => document.querySelector(s);\
 				 $('#name').addEventListener('input', e => name = e.target.value);\
@@ -80,7 +80,7 @@ steps = [{ click = "#save" }]
 [[scenario]]
 name = "saved"
 page = "/app"
-steps = [{ fill = "#name", with = "Ana \"A\"" }, { click = "#save" }]
+steps = [{ fill = "@name", with = "Ana \"A\"" }, { click = "#save" }]
 "##;
 
 /// Whether the check passed, and what it printed.

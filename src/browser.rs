@@ -278,8 +278,9 @@ pub(crate) struct World {
 	pub(crate) offline: bool,
 }
 
-/// Something done in a page before its snapshot. `selector` is a CSS selector:
-/// the first element that matches is used, once it is visible.
+/// Something done in a page before its snapshot. `selector` is a CSS selector,
+/// or `@name` for the element with `data-testid="name"`: the first element that
+/// matches is used, once it is visible.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
 	/// Writes `value` in a field, or chooses it in a `<select>`.
@@ -302,6 +303,19 @@ impl Step {
 			Self::Fill { selector, .. } | Self::Click { selector } | Self::WaitFor { selector } => {
 				selector
 			}
+		}
+	}
+
+	/// The CSS selector, with `@name` written out.
+	fn css(&self) -> String {
+		let selector = self.selector();
+
+		match selector.strip_prefix('@') {
+			Some(name) => format!(
+				"[data-testid=\"{}\"]",
+				name.replace('\\', "\\\\").replace('"', "\\\"")
+			),
+			None => selector.to_string(),
 		}
 	}
 }
@@ -806,7 +820,7 @@ impl Page {
 	}
 
 	fn step(&self, step: &Step) -> Result<()> {
-		let selector = step.selector();
+		let selector = &step.css();
 		self.wait_visible(selector, matches!(step, Step::Click { .. }))?;
 
 		match step {
@@ -1117,5 +1131,24 @@ impl Page {
 		);
 
 		self.eval(&js)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn finds_elements_by_their_data_testid() {
+		let css = |selector: &str| {
+			Step::Click {
+				selector: selector.into(),
+			}
+			.css()
+		};
+
+		assert_eq!(css("@submit"), "[data-testid=\"submit\"]");
+		assert_eq!(css(r#"@a"b\c"#), r#"[data-testid="a\"b\\c"]"#);
+		assert_eq!(css("#submit"), "#submit");
 	}
 }
