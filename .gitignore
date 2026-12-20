@@ -1,10 +1,10 @@
 /target
 
-# npm packages made by npm/build.mjs
-/npm/dist
+# npm packages made by packages/npm/build.mjs
+/packages/npm/dist
 
-# Python wheels made by pip/build.py
-/pip/dist
+# Python wheels made by packages/pip/build.py
+/packages/pip/dist
 
 # html-snap pending snapshots
 *.snap.new

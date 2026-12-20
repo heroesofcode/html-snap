@@ -2,7 +2,7 @@
 
 `html-snap` on PyPI has no Python code: each wheel has the executable of one system, the same of the GitHub release. `build.py` makes them, in `dist/`.
 
-The [Executables](../.github/workflows/executables.yml) workflow makes and tries them, and the [Release](../.github/workflows/release-plz.yml) one publishes them on each release, once it is set up.
+The [Executables](../../.github/workflows/executables.yml) workflow makes and tries them, and the [Release](../../.github/workflows/release-plz.yml) one publishes them on each release, once it is set up.
 
 ## First time
 

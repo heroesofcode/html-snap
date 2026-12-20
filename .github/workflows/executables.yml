@@ -8,7 +8,7 @@ on:
         required: true
         type: string
   pull_request:
-    paths: [.github/workflows/executables.yml, npm/**, pip/**]
+    paths: [.github/workflows/executables.yml, packages/**]
 
 permissions: {}
 
@@ -143,9 +143,9 @@ jobs:
 
       - name: Make the packages
         run: |
-          node npm/build.mjs files
+          node packages/npm/build.mjs files
           mkdir packed
-          for package in npm/dist/*/; do
+          for package in packages/npm/dist/*/; do
             npm pack "./$package" --pack-destination packed
           done
 
@@ -213,12 +213,12 @@ jobs:
           merge-multiple: true
 
       - name: Make the wheels
-        run: python3 pip/build.py files
+        run: python3 packages/pip/build.py files
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels
-          path: pip/dist/
+          path: packages/pip/dist/
           if-no-files-found: error
 
   wheels-try:

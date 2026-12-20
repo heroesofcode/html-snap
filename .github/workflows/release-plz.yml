@@ -135,8 +135,8 @@ jobs:
 
       - name: Publish
         run: |
-          node npm/build.mjs files
-          node npm/publish.mjs
+          node packages/npm/build.mjs files
+          node packages/npm/publish.mjs
 
   pypi-publish:
     name: Publish on PyPI
