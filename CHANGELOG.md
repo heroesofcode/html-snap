@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [0.7.0](https://github.com/heroesofcode/html-snap/compare/v0.6.0...v0.7.0) - 2026-12-20
 
+html-snap 0.7.0 fixes screenshots that came out wider than the device, and adds `full-page = false` to [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios#only-the-screen), for dialogs that showed up in the middle of the page. If you build a `Scenario` in Rust, there is one breaking change.
+
 ### Added
 
 - **`full-page = false` in a scenario:** the screenshots are only of what is on the screen when the steps end, as the person sees it. Before, they were always of the whole page, and a dialog or anything else with `position: fixed` showed up in the middle of it:
