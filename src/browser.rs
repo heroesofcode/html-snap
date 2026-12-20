@@ -101,7 +101,7 @@ const RESTORE_SCROLLERS_JS: &str = r#"(() => {
 
 /// How much taller the screen must be for a window that covers it to show more
 /// of what it scrolls: 0 if it shows everything, -1 if the last time did not
-/// help. See [`Page::screen_screenshot`].
+/// help, -2 if it did not but is worth another try. See [`Page::screen_screenshot`].
 const MISSING_HEIGHT_JS: &str = r#"(async () => {
   await new Promise(done => setTimeout(done, 50));
   const { clientWidth: width, clientHeight: height } = document.documentElement;
@@ -116,18 +116,34 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
     if (!inner || inner === el) break;
     el = inner;
   }
-  let cover = null;
-  for (; el; el = el.parentElement || el.getRootNode().host) if (covers(el)) cover = el;
-  if (!cover) return 0;
-  // One taller than the screen, with a height in pixels, would not grow with it.
-  const style = getComputedStyle(cover);
-  if (['auto', 'scroll', 'overlay'].includes(style.overflowY)
-    && cover.scrollHeight > cover.clientHeight) {
-    cover.style.setProperty('top', style.top, 'important');
-    cover.style.setProperty('bottom', '0', 'important');
-    cover.style.setProperty('height', 'auto', 'important');
-    cover.style.setProperty('max-height', 'none', 'important');
+  const parentOf = el => el.assignedSlot || el.parentElement || el.getRootNode().host || null;
+  const scrolls = el => ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY);
+  const set = (el, styles) => {
+    for (const [name, value] of Object.entries(styles)) el.style.setProperty(name, value, 'important');
+  };
+  const path = [];
+  for (; el; el = parentOf(el)) path.push(el);
+
+  const state = window.__htmlSnapHidden || { hidden: new Map(), opened: [] };
+  window.__htmlSnapHidden = state;
+  if (!state.cover) {
+    state.cover = path.findLast(covers);
+    if (!state.cover) return 0;
+    // What the window scrolls: the outermost area in the middle of the screen.
+    const inside = path.slice(0, path.indexOf(state.cover) + 1);
+    const main = inside.findLastIndex(el => !['TEXTAREA', 'SELECT'].includes(el.tagName)
+      && scrolls(el) && el.scrollHeight > el.clientHeight);
+    if (main >= 0) {
+      state.main = inside[main];
+      state.boxes = inside.slice(main, -1);
+      // The window follows the screen, whatever its height and position were.
+      set(state.cover, {
+        inset: '0', margin: '0', width: 'auto', height: 'auto',
+        'max-width': 'none', 'max-height': 'none', transform: 'none', translate: 'none',
+      });
+    }
   }
+  const { cover, main, boxes, opened, hidden: before, height: from } = state;
 
   const all = [cover];
   const walk = root => {
@@ -139,13 +155,15 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
   if (cover.shadowRoot) walk(cover.shadowRoot);
   walk(cover);
 
-  const { hidden: before, height: from } = window.__htmlSnapHidden || { hidden: new Map() };
   const hidden = new Map();
   let missing = Infinity;
   let helped = before.size === 0;
   for (const el of all) {
-    const scrolls = ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY);
-    const now = scrolls ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+    let now = scrolls(el) ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+    if (opened.includes(el)) {
+      const r = el.getBoundingClientRect();
+      now = Math.max(now, Math.ceil(Math.max(r.bottom, r.height) - height), Math.ceil(-r.top));
+    }
     const last = before.get(el);
     if (last !== undefined && now < last) helped = true;
     if (!now) continue;
@@ -155,7 +173,15 @@ const MISSING_HEIGHT_JS: &str = r#"(async () => {
     // One of half the screen grows 1px every 2.
     else if (now < last) missing = Math.min(missing, now * (height - from) / (last - now));
   }
-  window.__htmlSnapHidden = { hidden, height };
+  // The box of the window has a height of its own: without it, start again.
+  if (boxes?.length && !opened.length && hidden.get(main) >= before.get(main)) {
+    for (const el of boxes) set(el, { height: 'auto', 'max-height': 'none' });
+    state.opened = boxes;
+    state.hidden = new Map();
+    return -2;
+  }
+  state.hidden = hidden;
+  state.height = height;
   if (!helped) return -1;
   return missing === Infinity ? 0 : missing;
 })()"#;
@@ -959,7 +985,13 @@ impl Page {
 
 			if missing < 0.0 {
 				resize(last)?;
-				break;
+				height = last;
+
+				if missing == -1.0 {
+					break;
+				}
+
+				continue;
 			}
 
 			if missing == 0.0 || height >= max {

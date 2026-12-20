@@ -490,13 +490,21 @@ const SCROLLERS: &str = "<!DOCTYPE html><meta name=viewport content='width=devic
 	 background: linear-gradient(to right, red 1500px, lime 1500px) }\
 	 #table { overflow-x: auto } #table div { width: 3000px; height: 50px }\
 	 #end { height: 1000px } #help { position: fixed; inset: 0; background: blue; overflow-y: auto }\
-	 #help[hidden] { display: none }</style>\
+	 #help[hidden], #modal[hidden] { display: none }\
+	 #modal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: blue }\
+	 #dialog { display: flex; flex-direction: column; width: 300px; height: 600px; background: lime }</style>\
 	 <div id=both><div></div></div><div id=rows><div></div></div><div id=table><div></div></div>\
 	 <div id=end></div><button id=open onclick='help.hidden = false'>Help</button>\
 	 <button id=long onclick='help.hidden = false; tall.hidden = false'>Long</button>\
 	 <button id=inner onclick='help.hidden = false; box.hidden = false'>Inner</button>\
 	 <button id=fifth onclick='help.hidden = false; small.hidden = false'>Fifth</button>\
-	 <button id=pixels onclick=\"help.hidden = tall.hidden = false; help.style.height = '900px'\">Pixels</button>\
+	 <button id=bottom onclick=\"help.hidden = tall.hidden = false;\
+	 help.style.cssText = 'top: auto; height: 900px'\">Bottom</button>\
+	 <button id=centered onclick=\"help.hidden = tall.hidden = false; help.style.cssText =\
+	 'inset: 50% auto auto 50%; width: 100%; height: 900px; transform: translate(-50%, -50%)'\">Centered</button>\
+	 <button id=boxed onclick='modal.hidden = false'>Boxed</button>\
+	 <div id=modal hidden><div id=dialog><div style='height: 50px; flex: none'></div>\
+	 <div style='flex: 1; overflow-y: auto'><div style='height: 2000px'></div></div></div></div>\
 	 <div id=help hidden>Dialog<div id=small hidden style='position: absolute; top: 0; height: 20%; width: 100%;\
 	 overflow-y: auto'><div style='height: 1000px'></div></div><div id=tall hidden style='height: 3000px'></div>\
 	 <div id=box hidden style='position: absolute; top: 0; height: 80%; width: 100%; overflow-y: auto'>\
@@ -521,8 +529,12 @@ fn screenshots_are_as_wide_as_the_screen() {
 		 steps = [{ click = '#inner' }]\n\
 		 [[scenario]]\nname = 'fifth'\npage = '/index.html'\nfull-page = false\n\
 		 steps = [{ click = '#fifth' }]\n\
-		 [[scenario]]\nname = 'pixels'\npage = '/index.html'\nfull-page = false\n\
-		 steps = [{ click = '#pixels' }]\n",
+		 [[scenario]]\nname = 'bottom'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#bottom' }]\n\
+		 [[scenario]]\nname = 'centered'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#centered' }]\n\
+		 [[scenario]]\nname = 'boxed'\npage = '/index.html'\nfull-page = false\n\
+		 steps = [{ click = '#boxed' }]\n",
 	)
 	.unwrap();
 
@@ -578,9 +590,28 @@ fn screenshots_are_as_wide_as_the_screen() {
 		let css = shot("fifth", file).height() / scale;
 		assert!((4990..5020).contains(&css), "{file}: {css}");
 
-		// Taller than the screen, with a height in pixels.
-		let css = shot("pixels", file).height() / scale;
-		assert!((3000..3050).contains(&css), "{file}: {css}");
+		// Taller than the screen, with a height in pixels, wherever it is anchored.
+		for name in ["bottom", "centered"] {
+			let image = shot(name, file);
+			let css = image.height() / scale;
+			assert!((3000..3050).contains(&css), "{file} {name}: {css}");
+			for y in [5, image.height() - 5] {
+				assert_eq!(
+					image.get_pixel(width / 2, y).0,
+					[0, 0, 255],
+					"{file} {name}"
+				);
+			}
+		}
+
+		// A box of 600px with 2050px in it, over a backdrop.
+		let boxed = shot("boxed", file);
+		let css = boxed.height() / scale;
+		assert!((2050..2060).contains(&css), "{file}: {css}");
+		for y in [10, boxed.height() - 10] {
+			assert_eq!(boxed.get_pixel(width / 2, y).0, [0, 255, 0], "{file}");
+			assert_eq!(boxed.get_pixel(5, y).0, [0, 0, 255], "{file}");
+		}
 	}
 
 	assert_eq!(read("whole", "page.snap"), read("screen", "page.snap"));
