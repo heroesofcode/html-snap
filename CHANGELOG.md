@@ -4,12 +4,57 @@ All notable changes to this project are documented here.
 
 ## [0.8.0](https://github.com/heroesofcode/html-snap/compare/v0.7.0...v0.8.0) - 2026-12-21
 
-### Features
+html-snap 0.8.0 makes [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) easier to write and to keep: find elements by their `data-testid`, text or label instead of a CSS selector, move the mouse over a menu and press keys, and run the scenarios from `cargo test`. If you match on `Step` in Rust, there is one breaking change.
 
-- find the elements of scenarios by their text or label ([#55](https://github.com/heroesofcode/html-snap/pull/55))
-- check the scenarios of html-snap.toml from cargo test with assert_scenarios ([#54](https://github.com/heroesofcode/html-snap/pull/54))
-- hover and press steps in scenarios ([#53](https://github.com/heroesofcode/html-snap/pull/53))
-- find elements of scenarios by their data-testid with @name ([#51](https://github.com/heroesofcode/html-snap/pull/51))
+### Added
+
+- **`@name` for the `data-testid`:** in a step, `@name` is the element with `data-testid="name"`. A selector such as `[onclick='addSection()']` or a class breaks when the code or the CSS changes, even if the page looks the same; the attribute is only there for the tests, as in Testing Library, Playwright and Cypress, so projects that already have it can use the same names:
+  ```html
+  <button onclick="addSection()" data-testid="add-section">Add</button>
+  ```
+  ```toml
+  steps = [{ click = "@add-section" }]
+  ```
+  Before, the same element had to be written as `[data-testid=add-section]`. CSS selectors work as before, and both can be mixed in one scenario. ([#51](https://github.com/heroesofcode/html-snap/pull/51))
+- **`text=` and `label=`:** find the element by what the person sees, with no attribute to add to the page:
+  ```toml
+  steps = [
+    { fill = "label=Email", with = "ana@example.com" },
+    { click = "text=Sign in" },
+    { wait-for = "text=Wrong password" },
+  ]
+  ```
+  `text=Sign in` is the innermost element whose text is exactly "Sign in", spaces at the ends and repeated ones aside. `label=Email` is the field of the `<label>` with that text, by `for` or around it, or the element with `aria-label="Email"`. Of several, the first visible one is used, so the copy of a button in a closed mobile menu, hidden with `display: none` or `visibility: hidden`, is left aside; a copy hidden in another way, such as by `overflow: hidden`, still counts, and then `@` or a CSS selector is the way. The text changes with the language of the site, and `@` does not. ([#55](https://github.com/heroesofcode/html-snap/pull/55))
+- **`hover` step:** `{ hover = "#menu" }` moves the mouse over an element, for a menu that opens with `:hover` or `mouseenter`. Its `:hover` stays, also in the screenshots, until a `click` elsewhere or another `hover`, and clicking an item of its menu keeps the menu open:
+  ```toml
+  steps = [{ hover = "text=Products" }, { click = "text=Pricing" }]
+  ```
+  Only CSS `:hover` is kept: a menu that closes on `mouseleave` closes as in the browser if the page moves under the mouse. ([#53](https://github.com/heroesofcode/html-snap/pull/53))
+- **`press` step:** `{ press = "Enter" }` presses a key in the element that has the focus, the field of the last `fill` or the page: `Enter` sends a form, `Escape` closes a dialog. Other keys are `Tab`, `ArrowDown`, `Backspace` and the names of [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values). Before, a form could only be sent by clicking its button. ([#53](https://github.com/heroesofcode/html-snap/pull/53))
+- **`assert_scenarios()` in Rust tests:** checks every scenario of `html-snap.toml` from `cargo test`, as `cargo html-snap test` does, on desktop and mobile:
+  ```rust
+  use html_snap::assert_scenarios;
+
+  #[test]
+  fn scenarios() {
+      assert_scenarios();
+  }
+  ```
+  The snapshots are in `snapshots/` next to the test file, so `tests/scenarios.rs` shares `tests/snapshots` with the command. Before, scenarios only ran with the command. It fails if there is no scenario, and with `url` in `html-snap.toml` the site must be running. The library now depends on `toml`. ([#54](https://github.com/heroesofcode/html-snap/pull/54))
+
+### Changed
+
+- **Breaking, `Step::Hover` and `Step::Press`:** for those who use html-snap as a Rust library, `Step` has two new variants. A `match` on it needs an arm for them, or `_`:
+  ```rust
+  match step {
+      Step::Hover { selector } => { /* ... */ }
+      Step::Press { key } => { /* ... */ }
+      _ => { /* ... */ }
+  }
+  ```
+  `html-snap.toml` needs no change. ([#53](https://github.com/heroesofcode/html-snap/pull/53))
+
+**Full Changelog**: https://github.com/heroesofcode/html-snap/compare/v0.7.0...v0.8.0
 
 ## [0.7.0](https://github.com/heroesofcode/html-snap/compare/v0.6.0...v0.7.0) - 2026-12-20
 
