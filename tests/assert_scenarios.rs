@@ -1,0 +1,47 @@
+//! The scenarios of `html-snap.toml`, checked from `cargo test`. Needs a
+//! Chromium-based browser. Run with `mise test-browser`.
+
+use html_snap::Device;
+use html_snap::UpdateMode;
+use html_snap::project::check_scenarios;
+
+#[test]
+#[ignore = "needs a browser"]
+fn checks_the_scenarios_of_the_project() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let snapshots = root.join("tests/snapshots");
+	let page = |text: &str| {
+		std::fs::create_dir_all(root.join("site")).unwrap();
+		std::fs::write(
+			root.join("site/form.html"),
+			format!("<button onclick=\"out.textContent = '{text}'\">Send</button><p id=out></p>"),
+		)
+		.unwrap();
+	};
+	let check = |mode| {
+		check_scenarios(root, &snapshots, &[Device::Desktop], mode)
+			.unwrap()
+			.into_iter()
+			.map(|(name, check)| (name, check.passed()))
+			.collect::<Vec<_>>()
+	};
+
+	let none = check_scenarios(root, &snapshots, &[Device::Desktop], UpdateMode::No);
+	assert!(none.unwrap_err().to_string().contains("no [[scenario]]"));
+
+	std::fs::write(
+		root.join("html-snap.toml"),
+		"[[scenario]]\nname = 'sent'\npage = '/site/form.html'\nsteps = [{ click = 'button' }]\n",
+	)
+	.unwrap();
+	page("Sent");
+
+	assert_eq!(check(UpdateMode::Always), [("sent".to_string(), true)]);
+	let snap = html_snap::scenario_snapshot_dir("sent", &snapshots).join("page.snap");
+	assert!(std::fs::read_to_string(snap).unwrap().contains("Sent"));
+	assert_eq!(check(UpdateMode::No), [("sent".to_string(), true)]);
+
+	page("Failed");
+	assert_eq!(check(UpdateMode::No), [("sent".to_string(), false)]);
+}

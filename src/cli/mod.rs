@@ -1,9 +1,7 @@
 //! `html-snap` and `cargo html-snap`: check pages against text snapshots (with screenshots to
 //! see what changed), and review pending snapshots.
 
-mod config;
 mod crawl;
-mod server;
 
 use std::io::BufRead;
 use std::io::Write;
@@ -28,9 +26,12 @@ use html_snap::check_page;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 
-use self::config::Config;
 use self::crawl::Crawl;
 use self::crawl::Pages;
+use html_snap::project::Config;
+use html_snap::project::checker;
+use html_snap::project::file_scenarios;
+use html_snap::project::site_scenarios;
 
 /// Most pages checked when following links, if not set.
 const MAX_PAGES: usize = 100;
@@ -256,22 +257,6 @@ impl Tally {
 	}
 }
 
-/// What checks the pages in the browser, as `html-snap.toml` says.
-fn checker(config: &Config, ignore: &[String]) -> Result<UrlChecker> {
-	let ignore: Vec<_> = config.ignore.iter().chain(ignore).cloned().collect();
-	let mut checker = UrlChecker::new(&ignore).map_err(anyhow::Error::msg)?;
-
-	if let Some(date) = config.date()? {
-		checker = checker.fixed_date(date);
-	}
-
-	if config.offline {
-		checker = checker.offline();
-	}
-
-	Ok(checker)
-}
-
 /// Checks every page against its text snapshot. Only `page.snap` decides: the screenshots are there to see what
 /// changed, since they depend on the system and its fonts. They are taken when
 /// the text snapshot is new or changed, or with `--accept`, so a page that did
@@ -346,80 +331,6 @@ fn site_pages(
 			max_pages: max_pages.or(config.max_pages).unwrap_or(MAX_PAGES),
 		}),
 	)
-}
-
-/// The scenarios to check: the ones in `names`, or all of them with the whole
-/// site.
-fn site_scenarios(
-	urls: &[String],
-	crawl: bool,
-	names: &[String],
-	config: &Config,
-) -> Result<Vec<Scenario>> {
-	let start = urls.first().or(config.url.as_ref());
-	let start = start.context("scenarios need the address of the site")?;
-
-	scenarios(start, crawl || urls.is_empty(), names, config)
-}
-
-/// The scenarios to check when the pages are files: the ones in `names`, or all
-/// of them. Serves the files of the project for them.
-fn file_scenarios(root: &Path, names: &[String], config: &Config) -> Result<Vec<Scenario>> {
-	if names.is_empty() && config.scenarios.is_empty() {
-		return Ok(Vec::new());
-	}
-
-	let scenarios = scenarios(&server::serve(root)?, true, names, config)?;
-
-	for scenario in &scenarios {
-		let url = url::Url::parse(&scenario.url)?;
-
-		// The server redirects `/blog` to `/blog/`.
-		if server::find_file(root, url.path()).is_none()
-			&& server::find_file(root, &format!("{}/", url.path())).is_none()
-		{
-			anyhow::bail!(
-				"the page of scenario {:?} is not a file of the project: {}. If it is served by an app, set `url` in html-snap.toml",
-				scenario.name,
-				url.path()
-			);
-		}
-	}
-
-	Ok(scenarios)
-}
-
-/// The scenarios in `names`, or all of them if there are no names and `all` is
-/// set, with their pages at the site of `start`.
-fn scenarios(start: &str, all: bool, names: &[String], config: &Config) -> Result<Vec<Scenario>> {
-	for name in names {
-		if !config.scenarios.iter().any(|s| s.name == *name) {
-			anyhow::bail!("there is no scenario {name:?} in html-snap.toml");
-		}
-	}
-
-	config
-		.scenarios
-		.iter()
-		.filter(|s| names.contains(&s.name) || (names.is_empty() && all))
-		.map(|s| {
-			let url = url::Url::parse(start)
-				.and_then(|start| start.join(&s.page))
-				.with_context(|| format!("invalid page {} of {start}", s.page))?;
-
-			// `//example.com` is another site.
-			if url.origin() != url::Url::parse(start)?.origin() {
-				anyhow::bail!("`page` of scenario {:?} must be a path: {}", s.name, s.page);
-			}
-
-			Ok(Scenario {
-				name: s.name.clone(),
-				url: url.into(),
-				steps: s.steps()?,
-				full_page: s.full_page,
-			})
-		})
-		.collect()
 }
 
 /// Checks pages served at a URL, and prints the total with the ones already in

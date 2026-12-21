@@ -27,18 +27,18 @@ strip = true
 lto = "thin"
 
 [dependencies]
-anyhow = { version = "1.0.105", optional = true }
+anyhow = "1.0.105"
 base64 = "0.23"
 clap = { version = "4.6.10", features = ["derive"], optional = true }
 ego-tree = "0.11.1"
 headless_chrome = "1.0.22"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-percent-encoding = { version = "2.3.2", optional = true }
+percent-encoding = "2.3.2"
 scraper = "0.29"
-serde = { version = "1.0.230", features = ["derive"], optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
 similar = "3"
 thiserror = "2.0.21"
-toml = { version = "1.2.3", optional = true }
+toml = "1.2.3"
 url = "2.5.9"
 
 [target."cfg(windows)".dependencies]
@@ -47,7 +47,7 @@ winreg = "0.56"
 [features]
 default = []
 # `cargo html-snap` CLI to review pending screenshots.
-cli = ["dep:clap", "dep:anyhow", "dep:percent-encoding", "dep:serde", "dep:toml"]
+cli = ["dep:clap"]
 
 [dev-dependencies]
 tempfile = "3.27.0"

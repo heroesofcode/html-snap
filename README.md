@@ -64,7 +64,7 @@ fn home() {
 }
 ```
 
-`cargo test` then does the same as `cargo html-snap test`. See [`examples`](examples) for a complete project.
+`cargo test` then checks that page as `cargo html-snap test` does, and `assert_scenarios()` [the scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios#in-rust-tests). See [`examples`](examples) for a complete project.
 
 ## Guide
 
