@@ -80,7 +80,7 @@ fn home() {
 }
 ```
 
-`cargo test` then does the same as `cargo html-snap test`, for that page.
+`cargo test` then does the same as `cargo html-snap test`, for that page. For the [scenarios](/guide/scenarios#in-rust-tests), use `assert_scenarios()`.
 
 ## Browser
 

@@ -27,6 +27,8 @@ mod finder;
 mod html;
 mod page;
 mod panel;
+#[doc(hidden)]
+pub mod project;
 pub mod review;
 mod settings;
 mod url;
@@ -43,6 +45,7 @@ pub use html::html_snapshot;
 pub use html::snapshot_dir;
 pub use page::PageCheck;
 pub use page::Screenshot;
+pub use page::assert_scenarios;
 pub use page::assert_snapshot;
 pub use page::check_page;
 pub use page::check_page_screenshot;

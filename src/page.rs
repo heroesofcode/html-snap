@@ -75,6 +75,56 @@ pub fn assert_snapshot(html_path: impl AsRef<Path>) {
 		UpdateMode::from_env(),
 	);
 
+	if let Some(msg) = failure(&check) {
+		panic!("{msg}");
+	}
+}
+
+/// Checks the scenarios of `html-snap.toml`, at the crate root, as
+/// `cargo html-snap test` does, on desktop and mobile. Their snapshots are in
+/// `snapshots/_scenario/` next to the test file: `tests/home.rs` and the
+/// command share `tests/snapshots`.
+///
+/// Fails if a scenario is new or changed, if one of its steps cannot be done,
+/// or if there is none. Needs a Chromium-based browser. With `url` in
+/// `html-snap.toml`, the site must be running; otherwise the files of the
+/// crate are served while the scenarios run.
+///
+/// ```no_run
+/// use html_snap::assert_scenarios;
+///
+/// #[test]
+/// fn scenarios() {
+///     assert_scenarios();
+/// }
+/// ```
+#[track_caller]
+pub fn assert_scenarios() {
+	let caller = std::panic::Location::caller();
+	let manifest = manifest_dir();
+	let manifest = manifest.canonicalize().unwrap_or(manifest);
+	let snapshots = snapshot_dir_for(&manifest, caller.file());
+
+	let checks = crate::project::check_scenarios(
+		&manifest,
+		&snapshots,
+		&[Device::Desktop, Device::Mobile],
+		UpdateMode::from_env(),
+	)
+	.unwrap_or_else(|e| panic!("html-snap: {e:#}"));
+
+	let failed: Vec<_> = checks
+		.iter()
+		.filter_map(|(name, check)| Some(format!("scenario {name}:\n{}", failure(check)?)))
+		.collect();
+
+	if !failed.is_empty() {
+		panic!("{}", failed.join("\n\n"));
+	}
+}
+
+/// Why a check failed, if it did. Prints what was skipped.
+fn failure(check: &PageCheck) -> Option<String> {
 	if let Some(e) = &check.browser_error {
 		eprintln!("html-snap: screenshots skipped: {e}");
 	}
@@ -93,9 +143,7 @@ pub fn assert_snapshot(html_path: impl AsRef<Path>) {
 		}
 	}
 
-	if !check.passed() {
-		panic!("{}", msg.trim_start());
-	}
+	(!check.passed()).then(|| msg.trim_start().to_string())
 }
 
 /// What [`check_page`] found for one page.

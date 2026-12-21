@@ -38,6 +38,19 @@ page = "/login/"
 steps = [{ click = "button[type=submit]" }]
 ```
 
+## In Rust tests
+
+```rust
+use html_snap::assert_scenarios;
+
+#[test]
+fn scenarios() {
+    assert_scenarios();
+}
+```
+
+`cargo test` then checks every scenario of `html-snap.toml`, as `cargo html-snap test` does, on desktop and mobile. The snapshots are in `snapshots/` next to the test file: for `tests/scenarios.rs`, the same `tests/snapshots` as the command. With `url`, start the site before the tests.
+
 ## Steps
 
 | | |

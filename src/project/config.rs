@@ -4,10 +4,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::Step;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-use html_snap::Step;
 use serde::Deserialize;
 use toml::Value;
 use toml::value::Datetime;
@@ -17,18 +17,18 @@ const FILE: &str = "html-snap.toml";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub(crate) struct Config {
+pub struct Config {
 	/// Where the site is served. Set, `test` checks it instead of files.
-	pub(crate) url: Option<String>,
+	pub url: Option<String>,
 	/// Whether to follow the links. Default: yes.
-	pub(crate) crawl: Option<bool>,
+	pub crawl: Option<bool>,
 	/// Paths to check besides the ones found, such as an error page.
-	pub(crate) pages: Vec<String>,
+	pub pages: Vec<String>,
 	/// Paths whose links are not followed.
-	pub(crate) skip: Vec<String>,
+	pub skip: Vec<String>,
 	/// CSS selectors of elements to leave out of the snapshots.
 	pub(crate) ignore: Vec<String>,
-	pub(crate) max_pages: Option<usize>,
+	pub max_pages: Option<usize>,
 	/// The time it always is in the pages: see [`Config::date`].
 	date: Option<Value>,
 	/// Whether to block the requests to other sites.
@@ -142,7 +142,7 @@ impl Scenario {
 
 impl Config {
 	/// The file in `root`, or the defaults if there is none.
-	pub(crate) fn read(root: &Path) -> Result<Self> {
+	pub fn read(root: &Path) -> Result<Self> {
 		let path = root.join(FILE);
 
 		match std::fs::read_to_string(&path) {
