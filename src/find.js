@@ -1,24 +1,12 @@
 // The element of a step: a function of what the scenario wrote. `@name` is the
 // element with that `data-testid`, `text=Send` the innermost one whose text is
 // "Send", `label=Email` the field of that `<label>` or `aria-label`, and anything
-// else a CSS selector. Of several, the first one on screen is chosen.
+// else a CSS selector. Of several, the first visible one is chosen.
 (query) => {
   const norm = (s) => s.replace(/\s+/g, " ").trim();
   const text = (prefix) => query.startsWith(prefix) && norm(query.slice(prefix.length));
-  // Not hidden, out of the page sideways, or cut off by an ancestor, such as
-  // the copy of a button in a closed menu.
-  const shown = (el) => {
-    const r = el.getBoundingClientRect();
-    const css = { checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true };
-    if (el.checkVisibility?.(css) === false) return false;
-    if (r.width === 0 || r.height === 0 || r.right <= 0 || r.left >= document.documentElement.clientWidth) return false;
-    for (let a = el.parentElement; a; a = a.parentElement) {
-      if (!/hidden|clip/.test(getComputedStyle(a).overflow)) continue;
-      const c = a.getBoundingClientRect();
-      if (r.right <= c.left || r.left >= c.right || r.bottom <= c.top || r.top >= c.bottom) return false;
-    }
-    return true;
-  };
+  // As the step then waits for: a box, and not `visibility: hidden`.
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
   const first = (all) => all.find(shown) ?? all[0] ?? null;
   // An element with `display: contents` has no box of its own: its parent is used.
   const boxed = (el) => {

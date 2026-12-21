@@ -289,7 +289,7 @@ pub(crate) struct World {
 /// or `@name` for the element with `data-testid="name"`, `text=Send` for the
 /// innermost element whose text is "Send", `label=Email` for the field of that
 /// `<label>` or `aria-label`. The first element that matches is used, once it is
-/// visible; with `text=` and `label=`, the first one on screen.
+/// visible; with `text=` and `label=`, the first visible one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
 	/// Writes `value` in a field, or chooses it in a `<select>`.

@@ -95,7 +95,7 @@ steps = [
 | `text=Sign in` | The innermost element whose text is exactly "Sign in", spaces at the ends and repeated ones aside |
 | `label=Email` | The field of the `<label>` whose text is "Email", by `for` or around it, or the element with `aria-label="Email"` |
 
-Of several elements, the first one on screen is used: a hidden copy of a button, such as the one of a closed mobile menu, is left aside. The text changes with the language of the site, and `@` does not.
+Of several elements, the first visible one is used: a copy of a button hidden with `display: none` or `visibility: hidden`, such as the one of a closed mobile menu, is left aside. A copy hidden in another way, such as cut off by `overflow: hidden` or moved off the screen, still counts: then use `@` or a CSS selector. The text changes with the language of the site, and `@` does not.
 
 ## Only the screen
 

@@ -64,9 +64,9 @@ fn site() -> String {
 				"<input aria-label=Email oninput=\"a.textContent = 'first field'\">\
 				 <label>Email <input oninput=\"a.textContent = 'second field'\"></label>\
 				 <button onclick=\"b.textContent = 'contents'\"><span style='display: contents'>Go</span></button>\
-				 <div style='overflow: hidden; height: 0'><button onclick=\"c.textContent = 'clipped'\">Open</button></div>\
+				 <div style='display: none'><button onclick=\"c.textContent = 'none'\">Open</button></div>\
 				 <button onclick=\"c.textContent = 'open'\">Open</button>\
-				 <div style='position: absolute; left: -9999px'><button onclick=\"d.textContent = 'away'\">Menu</button></div>\
+				 <div style='visibility: hidden'><button onclick=\"d.textContent = 'invisible'\">Menu</button></div>\
 				 <button onclick=\"d.textContent = 'menu'\">Menu</button><p id=a></p><p id=b></p><p id=c></p><p id=d></p>"
 			}
 			// Taller than the screen, with a scrollbar, and a menu at its center.
