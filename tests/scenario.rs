@@ -53,6 +53,23 @@ fn site() -> String {
 				 <script>nav.onmouseenter = () => sub.hidden = false</script>"
 			}
 			"/search?q=ana" => "<p>Results for ana</p>",
+			"/labels" => {
+				"<form action='/found'><label for=q>Search</label><input id=q name=q>\
+				 <label>Kind <select name=k><option value=a>A</option><option value=b>B</option></select></label>\
+				 <input aria-label=Name name=n><p hidden>Find</p><button><span>Find</span></button></form>"
+			}
+			"/found?q=ana&k=b&n=x" => "Found it",
+			// Copies that are not on screen, before the ones that are.
+			"/copies" => {
+				"<input aria-label=Email oninput=\"a.textContent = 'first field'\">\
+				 <label>Email <input oninput=\"a.textContent = 'second field'\"></label>\
+				 <button onclick=\"b.textContent = 'hidden text'\"><span style='display: contents; visibility: hidden'>Go</span></button>\
+				 <button onclick=\"b.textContent = 'contents'\"><span style='display: contents'>Go</span></button>\
+				 <div style='display: none'><button onclick=\"c.textContent = 'none'\">Open</button></div>\
+				 <button onclick=\"c.textContent = 'open'\">Open</button>\
+				 <div style='visibility: hidden'><button onclick=\"d.textContent = 'invisible'\">Menu</button></div>\
+				 <button onclick=\"d.textContent = 'menu'\">Menu</button><p id=a></p><p id=b></p><p id=c></p><p id=d></p>"
+			}
 			// Taller than the screen, with a scrollbar, and a menu at its center.
 			"/hover" => {
 				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
@@ -278,6 +295,54 @@ fn hovers_and_presses_keys() {
 	config("{ press = 'Entr' }");
 	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
 	assert!(!ok && text.contains("step 1 (press Entr)"), "{text}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn finds_elements_by_their_text_and_label() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let site = site();
+	let config = |steps: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!(
+				"url = '{site}'\n[[scenario]]\nname = 'labels'\npage = '/labels'\nsteps = [{steps}]\n"
+			),
+		)
+		.unwrap();
+	};
+
+	config(
+		"{ fill = 'label=Search', with = 'ana' }, { fill = 'label=Kind', with = 'b' }, \
+		 { fill = 'label=Name', with = 'x' }, { click = 'text=Find' }, { wait-for = 'text=Found it' }",
+	);
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+
+	std::fs::write(
+		root.join("html-snap.toml"),
+		format!(
+			"url = '{site}'\n[[scenario]]\nname = 'copies'\npage = '/copies'\nsteps = [\
+			 {{ fill = 'label=Email', with = 'x' }}, {{ click = 'text=Go' }}, {{ click = 'text=Open' }}, \
+			 {{ click = 'text=Menu' }}]\n"
+		),
+	)
+	.unwrap();
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(ok, "{text}");
+	let dir = html_snap::scenario_snapshot_dir("copies", &root.join("tests/snapshots"));
+	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+	for out in ["first field", "contents", ">open<", ">menu<"] {
+		assert!(snap.contains(out), "{out}: {snap}");
+	}
+
+	config("{ click = 'text=Nope' }");
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(
+		!ok && text.contains("step 1 (click text=Nope)") && text.contains("no such element"),
+		"{text}"
+	);
 }
 
 #[test]
