@@ -57,7 +57,9 @@ fn site() -> String {
 			"/hover" => {
 				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
 				 #nav { position: absolute; top: 1500px; left: calc(50% - 4px); width: 8px; height: 8px; background: blue } \
-				 #nav:hover { background: red } #move { position: absolute; top: 1450px }</style>\
+				 #nav:hover { background: red } #move { position: absolute; top: 1450px } \
+				 #menu { position: absolute; top: 1400px } #pick { display: none } #menu:hover #pick { display: inline }</style>\
+				 <div id=menu>Menu <button id=pick onclick=\"out.textContent = 'Picked'\">Pick</button></div><p id=out></p>\
 				 <div id=nav></div><input id=move oninput=\"nav.style.left = '0'\">"
 			}
 			"/mobile-away" => {
@@ -252,6 +254,12 @@ fn hovers_and_presses_keys() {
 
 		png.pixels().any(|p| p.0 == [255, 0, 0])
 	};
+
+	// An item that only shows while its menu is in :hover.
+	hovered(true, "{ hover = '#menu' }, { click = '#pick' }");
+	let dir = html_snap::scenario_snapshot_dir("hover", &root.join("tests/snapshots"));
+	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+	assert!(snap.contains("<p id=\"out\">Picked</p>"), "{snap}");
 
 	for full_page in [true, false] {
 		for (steps, shown) in [
