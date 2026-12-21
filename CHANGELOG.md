@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here.
 
+## [0.8.0](https://github.com/heroesofcode/html-snap/compare/v0.7.0...v0.8.0) - 2026-12-21
+
+### Features
+
+- find the elements of scenarios by their text or label ([#55](https://github.com/heroesofcode/html-snap/pull/55))
+- check the scenarios of html-snap.toml from cargo test with assert_scenarios ([#54](https://github.com/heroesofcode/html-snap/pull/54))
+- hover and press steps in scenarios ([#53](https://github.com/heroesofcode/html-snap/pull/53))
+- find elements of scenarios by their data-testid with @name ([#51](https://github.com/heroesofcode/html-snap/pull/51))
+
 ## [0.7.0](https://github.com/heroesofcode/html-snap/compare/v0.6.0...v0.7.0) - 2026-12-20
 
 html-snap 0.7.0 fixes screenshots that came out wider than the device, and adds `full-page = false` to [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios#only-the-screen), for dialogs that showed up in the middle of the page. If you build a `Scenario` in Rust, there is one breaking change.
