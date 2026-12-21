@@ -57,9 +57,8 @@ fn site() -> String {
 			"/hover" => {
 				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
 				 #nav { position: absolute; top: 1500px; left: calc(50% - 4px); width: 8px; height: 8px; background: blue } \
-				 #nav:hover { background: red } #below { position: absolute; top: 2900px } \
-				 #move { position: absolute; top: 1450px }</style>\
-				 <div id=nav></div><input id=below><input id=move oninput=\"nav.style.left = '0'\">"
+				 #nav:hover { background: red } #move { position: absolute; top: 1450px }</style>\
+				 <div id=nav></div><input id=move oninput=\"nav.style.left = '0'\">"
 			}
 			"/mobile-away" => {
 				"<meta name=viewport content='width=device-width'><p>Here</p>\
@@ -234,8 +233,8 @@ fn hovers_and_presses_keys() {
 	assert!(ok, "{text}");
 	assert!(snap().contains("Results for ana"), "{}", snap());
 
-	// Only CSS knows the mouse is there, and the screenshot must still show it;
-	// unless a later step took the page away from under the mouse.
+	// Only CSS knows the mouse is there, and the screenshot must still show it,
+	// also if the menu moved; until a click puts the mouse elsewhere.
 	let hovered = |full_page: bool, steps: &str| {
 		std::fs::write(
 			root.join("html-snap.toml"),
@@ -255,24 +254,17 @@ fn hovers_and_presses_keys() {
 	};
 
 	for full_page in [true, false] {
-		assert!(
-			hovered(full_page, "{ hover = '#nav' }"),
-			"full-page = {full_page}"
-		);
-		assert!(
-			!hovered(
-				full_page,
-				"{ hover = '#nav' }, { fill = '#below', with = 'x' }"
-			),
-			"full-page = {full_page}"
-		);
-		assert!(
-			!hovered(
-				full_page,
-				"{ hover = '#nav' }, { fill = '#move', with = 'x' }"
-			),
-			"full-page = {full_page}"
-		);
+		for (steps, shown) in [
+			("{ hover = '#nav' }", true),
+			("{ hover = '#nav' }, { fill = '#move', with = 'x' }", true),
+			("{ hover = '#nav' }, { click = '#move' }", false),
+		] {
+			assert_eq!(
+				hovered(full_page, steps),
+				shown,
+				"{steps}, full-page = {full_page}"
+			);
+		}
 	}
 
 	config("{ press = 'Entr' }");

@@ -15,8 +15,10 @@ use base64::Engine;
 use headless_chrome::LaunchOptions;
 use headless_chrome::Tab;
 use headless_chrome::browser::tab::RequestPausedDecision;
-use headless_chrome::browser::tab::point::Point;
+use headless_chrome::browser::tab::element::Element;
 use headless_chrome::browser::transport::Transport;
+use headless_chrome::protocol::cdp::CSS;
+use headless_chrome::protocol::cdp::DOM;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Fetch;
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
@@ -26,6 +28,7 @@ use headless_chrome::protocol::cdp::Page::CaptureScreenshot;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
 use headless_chrome::protocol::cdp::Page::GetLayoutMetrics;
 use headless_chrome::protocol::cdp::Page::Viewport;
+use headless_chrome::protocol::cdp::Runtime;
 use headless_chrome::protocol::cdp::types::Event;
 use url::Url;
 
@@ -830,21 +833,6 @@ impl Page {
 				.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
 		}
 
-		// A later step may have scrolled, or opened another page. `:hover` itself
-		// is only known once the page is painted.
-		let mut hovered = self.hovered.lock().unwrap_or_else(|e| e.into_inner());
-
-		if let Some((selector, point)) = hovered.as_ref() {
-			let js = format!(
-				"String(!!document.querySelector({selector:?})?.contains(document.elementFromPoint({}, {})))",
-				point.x, point.y
-			);
-
-			if self.eval_string(&js)? != "true" {
-				*hovered = None;
-			}
-		}
-
 		Ok(())
 	}
 
@@ -866,16 +854,14 @@ impl Page {
 			Step::Click { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
 				element.click().map_err(err)?;
-				*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = None;
+				self.unforce_hover();
 
 				Ok(())
 			}
 			Step::Hover { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
-				element.scroll_into_view().map_err(err)?;
-				let point = element.get_midpoint().map_err(err)?;
-				self.tab.move_mouse_to_point(point).map_err(err)?;
-				*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = Some((selector.clone(), point));
+				element.move_mouse_over().map_err(err)?;
+				self.force_hover(&element)?;
 
 				Ok(())
 			}
@@ -996,9 +982,8 @@ pub(crate) struct Page {
 	tab: Arc<Tab>,
 	/// Requests in progress, for pages served at a URL.
 	requests: Arc<Mutex<HashSet<String>>>,
-	/// The element of the last `hover`, and where the mouse was put over it,
-	/// while it is still there.
-	hovered: Mutex<Option<(String, Point)>>,
+	/// The element of the last `hover` and its ancestors, kept in `:hover`.
+	hovered: Mutex<Vec<DOM::NodeId>>,
 }
 
 impl Drop for Page {
@@ -1017,7 +1002,6 @@ impl Page {
 	/// content clipped with `overflow: hidden` stays hidden.
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
-		self.hover_again();
 		let shot = self
 			.content_size()
 			.and_then(|(w, h)| self.capture(Some((w, h))));
@@ -1078,25 +1062,77 @@ impl Page {
 			resize(height)?;
 		}
 
-		self.hover_again();
 		self.capture(None)
 	}
 
-	/// Moves the mouse over the element of the last `hover` again, without
-	/// scrolling: hiding the scrollbars or resizing the page for a screenshot can
-	/// move it away, and close a menu opened with `:hover`.
-	pub(crate) fn hover_again(&self) {
-		let hovered = self
-			.hovered
-			.lock()
-			.unwrap_or_else(|e| e.into_inner())
-			.clone();
-		let point = hovered
-			.and_then(|(selector, _)| self.tab.find_element(&selector).ok())
-			.and_then(|element| element.get_midpoint().ok());
+	/// Keeps `element` and its ancestors in `:hover`, as DevTools does. The
+	/// mouse alone is not enough: the page moves under it while the screenshot
+	/// is prepared, and headless Chrome only applies `:hover` when it paints.
+	fn force_hover(&self, element: &Element) -> Result<()> {
+		self.unforce_hover();
+		self
+			.tab
+			.call_method(DOM::Enable {
+				include_whitespace: None,
+			})
+			.map_err(err)?;
+		self.tab.call_method(CSS::Enable(None)).map_err(err)?;
 
-		if let Some(point) = point {
-			let _ = self.tab.move_mouse_to_point(point);
+		let ancestors = element
+			.call_js_fn(
+				"function() { const all = []; for (let e = this; e; e = e.parentElement) all.push(e); return all; }",
+				Vec::new(),
+				false,
+			)
+			.map_err(err)?
+			.object_id
+			.ok_or_else(|| Error::Browser("the element could not be read".to_string()))?;
+		let properties = self
+			.tab
+			.call_method(Runtime::GetProperties {
+				object_id: ancestors,
+				own_properties: Some(true),
+				accessor_properties_only: None,
+				generate_preview: None,
+				non_indexed_properties_only: None,
+			})
+			.map_err(err)?
+			.result;
+		let mut hovered = self.hovered.lock().unwrap_or_else(|e| e.into_inner());
+
+		for object_id in properties
+			.into_iter()
+			.filter(|p| p.name.parse::<usize>().is_ok())
+			.filter_map(|p| p.value?.object_id)
+		{
+			let node_id = self
+				.tab
+				.call_method(DOM::RequestNode { object_id })
+				.map_err(err)?
+				.node_id;
+			self
+				.tab
+				.call_method(CSS::ForcePseudoState {
+					node_id,
+					forced_pseudo_classes: vec!["hover".to_string()],
+				})
+				.map_err(err)?;
+			hovered.push(node_id);
+		}
+
+		Ok(())
+	}
+
+	/// Ends the `:hover` of the last `hover`: the mouse went elsewhere. The
+	/// elements may be gone.
+	fn unforce_hover(&self) {
+		let hovered = std::mem::take(&mut *self.hovered.lock().unwrap_or_else(|e| e.into_inner()));
+
+		for node_id in hovered {
+			let _ = self.tab.call_method(CSS::ForcePseudoState {
+				node_id,
+				forced_pseudo_classes: Vec::new(),
+			});
 		}
 	}
 
