@@ -53,6 +53,12 @@ fn site() -> String {
 				 <script>nav.onmouseenter = () => sub.hidden = false</script>"
 			}
 			"/search?q=ana" => "<p>Results for ana</p>",
+			"/labels" => {
+				"<form action='/found'><label for=q>Search</label><input id=q name=q>\
+				 <label>Kind <select name=k><option value=a>A</option><option value=b>B</option></select></label>\
+				 <input aria-label=Name name=n><p hidden>Find</p><button><span>Find</span></button></form>"
+			}
+			"/found?q=ana&k=b&n=x" => "<p>Found it</p>",
 			// Taller than the screen, with a scrollbar, and a menu at its center.
 			"/hover" => {
 				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
@@ -278,6 +284,37 @@ fn hovers_and_presses_keys() {
 	config("{ press = 'Entr' }");
 	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
 	assert!(!ok && text.contains("step 1 (press Entr)"), "{text}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn finds_elements_by_their_text_and_label() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let site = site();
+	let config = |steps: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!(
+				"url = '{site}'\n[[scenario]]\nname = 'labels'\npage = '/labels'\nsteps = [{steps}]\n"
+			),
+		)
+		.unwrap();
+	};
+
+	config(
+		"{ fill = 'label=Search', with = 'ana' }, { fill = 'label=Kind', with = 'b' }, \
+		 { fill = 'label=Name', with = 'x' }, { click = 'text=Find' }, { wait-for = 'text=Found it' }",
+	);
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+
+	config("{ click = 'text=Nope' }");
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(
+		!ok && text.contains("step 1 (click text=Nope)") && text.contains("no such element"),
+		"{text}"
+	);
 }
 
 #[test]

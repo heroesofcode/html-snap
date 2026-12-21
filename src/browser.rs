@@ -255,6 +255,9 @@ const STABILIZE_CSS: &str = "*, *::before, *::after { \
 /// Stops the clock of a page: a function of the time, in milliseconds.
 const FIXED_DATE_JS: &str = include_str!("fixed_date.js");
 
+/// Finds the element of a step: a function of its selector.
+const FIND_JS: &str = include_str!("find.js");
+
 /// Only lets a page, and its workers, connect to its own site. Requests are also
 /// stopped one by one, but WebSockets are not requests.
 const OFFLINE_POLICY: &str = "connect-src 'self' data: blob:";
@@ -282,9 +285,11 @@ pub(crate) struct World {
 	pub(crate) offline: bool,
 }
 
-/// Something done in a page before its snapshot. `selector` is a CSS selector,
-/// or `@name` for the element with `data-testid="name"`: the first element that
-/// matches is used, once it is visible.
+/// Something done in a page before its snapshot. `selector` is a CSS selector;
+/// or `@name` for the element with `data-testid="name"`, `text=Send` for the
+/// innermost element whose text is "Send", `label=Email` for the field of that
+/// `<label>` or `aria-label`. The first element that matches is used, once it is
+/// visible; with `text=` and `label=`, the first one on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
 	/// Writes `value` in a field, or chooses it in a `<select>`.
@@ -320,19 +325,12 @@ impl Step {
 			Self::Press { .. } => None,
 		}
 	}
+}
 
-	/// The CSS selector, with `@name` written out.
-	fn css(&self) -> Option<String> {
-		let selector = self.selector()?;
-
-		Some(match selector.strip_prefix('@') {
-			Some(name) => format!(
-				"[data-testid=\"{}\"]",
-				name.replace('\\', "\\\\").replace('"', "\\\"")
-			),
-			None => selector.to_string(),
-		})
-	}
+/// JavaScript that finds the element of `selector`, as [`Step`] says, or null.
+/// Throws if it is not a valid CSS selector.
+fn find(selector: &str) -> String {
+	format!("({FIND_JS})({selector:?})")
 }
 
 impl std::fmt::Display for Step {
@@ -843,7 +841,7 @@ impl Page {
 			return Ok(());
 		}
 
-		let selector = &step.css().expect("every other step has a selector");
+		let selector = step.selector().expect("every other step has a selector");
 
 		self.wait_visible(
 			selector,
@@ -853,14 +851,14 @@ impl Page {
 		match step {
 			Step::WaitFor { .. } | Step::Press { .. } => Ok(()),
 			Step::Click { .. } => {
-				let element = self.tab.find_element(selector).map_err(err)?;
+				let element = self.element(selector)?;
 				self.keep_hover(&element)?;
 				element.click().map_err(err)?;
 
 				Ok(())
 			}
 			Step::Hover { .. } => {
-				let element = self.tab.find_element(selector).map_err(err)?;
+				let element = self.element(selector)?;
 				element.move_mouse_over().map_err(err)?;
 				self.force_hover(&element)?;
 
@@ -873,7 +871,7 @@ impl Page {
 				// its seconds. One it refuses is dropped, or replaced in a range or
 				// a color.
 				let problem = self.eval_string(&format!(
-					"(() => {{ const el = document.querySelector({selector:?}); \
+					"(() => {{ const el = {}; \
 					 const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); \
 					 if (['checkbox', 'radio'].includes(el.type)) return 'use click to choose it'; \
 					 if (!own?.set || ['button', 'submit', 'reset', 'image', 'file'].includes(el.type)) \
@@ -887,7 +885,8 @@ impl Page {
 					 if (refused) return 'the field does not accept this value'; \
 					 for (const type of ['input', 'change']) \
 					 el.dispatchEvent(new Event(type, {{ bubbles: true }})); \
-					 return ''; }})()"
+					 return ''; }})()",
+					find(selector)
 				))?;
 
 				if problem.is_empty() {
@@ -908,12 +907,13 @@ impl Page {
 		let start = Instant::now();
 		let js = format!(
 			"(() => {{ let el; \
-			 try {{ el = document.querySelector({selector:?}); }} catch {{ return 'invalid'; }} \
+			 try {{ el = {}; }} catch {{ return 'invalid'; }} \
 			 if (!el) return 'missing'; \
 			 const shown = el.getClientRects().length && getComputedStyle(el).visibility === 'visible'; \
 			 if (!shown) return 'hidden'; \
 			 const r = el.getBoundingClientRect(); \
-			 return 'shown ' + [r.x, r.y, r.width, r.height]; }})()"
+			 return 'shown ' + [r.x, r.y, r.width, r.height]; }})()",
+			find(selector)
 		);
 		let mut last = String::new();
 		let mut since = Instant::now();
@@ -954,6 +954,24 @@ impl Page {
 
 			std::thread::sleep(Duration::from_millis(50));
 		}
+	}
+
+	/// The element of a step, found as in [`find`].
+	fn element(&self, selector: &str) -> Result<Element<'_>> {
+		let object_id = self
+			.tab
+			.evaluate(&find(selector), false)
+			.map_err(err)?
+			.object_id
+			.ok_or_else(|| Error::Browser("no such element".to_string()))?;
+		self.tab.get_document().map_err(err)?;
+		let node_id = self
+			.tab
+			.call_method(DOM::RequestNode { object_id })
+			.map_err(err)?
+			.node_id;
+
+		Element::new(&self.tab, node_id).map_err(err)
 	}
 
 	fn eval_string(&self, js: &str) -> Result<String> {
@@ -1273,21 +1291,6 @@ impl Page {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn finds_elements_by_their_data_testid() {
-		let css = |selector: &str| {
-			Step::Click {
-				selector: selector.into(),
-			}
-			.css()
-			.unwrap()
-		};
-
-		assert_eq!(css("@submit"), "[data-testid=\"submit\"]");
-		assert_eq!(css(r#"@a"b\c"#), r#"[data-testid="a\"b\\c"]"#);
-		assert_eq!(css("#submit"), "#submit");
-	}
 
 	#[test]
 	fn names_steps_without_their_value() {

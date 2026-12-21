@@ -115,12 +115,19 @@ impl Scenario {
 					)
 				})?;
 
-				if [&config.fill, &config.click, &config.hover, &config.wait_for]
-					.iter()
-					.any(|selector| selector.as_deref() == Some("@"))
+				for selector in [&config.fill, &config.click, &config.hover, &config.wait_for]
+					.into_iter()
+					.flatten()
 				{
+					let example = match selector.trim() {
+						"@" => "\"@submit\"",
+						"text=" => "\"text=Send\"",
+						"label=" => "\"label=Email\"",
+						_ => continue,
+					};
+
 					bail!(
-						"step {} of scenario {:?}: write the data-testid after @, such as \"@submit\"",
+						"step {} of scenario {:?}: write what to find, such as {example}",
 						i + 1,
 						self.name
 					);
@@ -337,6 +344,8 @@ mod tests {
 			scenario("a", "/", "{}"),
 			scenario("a", "/", "{ click = '@' }"),
 			scenario("a", "/", "{ hover = '@' }"),
+			scenario("a", "/", "{ click = 'text=' }"),
+			scenario("a", "/", "{ fill = 'label= ', with = 'x' }"),
 			scenario("a", "/", "{ press = '' }"),
 			scenario("a", "/", "{ press = 'Enter', with = 'x' }"),
 			scenario("a", "/", "{ hover = 'a', click = 'b' }"),

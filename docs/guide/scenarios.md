@@ -61,7 +61,7 @@ fn scenarios() {
 | `{ press = "Enter" }` | Press a key in the element that has the focus: the field of the last `fill`, or the page. `Enter` sends a form, `Escape` closes a dialog. Other keys: `Tab`, `ArrowDown`, `Backspace` and the names of [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values) |
 | `{ wait-for = ".error" }` | Wait for an element to appear |
 
-- Elements are found with CSS selectors, or with `@` and their `data-testid`. The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
+- Elements are found with CSS selectors, or [by their `data-testid`, text or label](#names-for-the-elements). The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
 - After each step, html-snap waits until the page has no request in progress and stops changing. `wait-for` is for what comes later than that, and to be sure that the right screen is checked.
 - What was typed in a field is in the screenshots, but not in the text snapshot.
 - A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.
@@ -79,6 +79,23 @@ steps = [{ click = "@add-section" }]
 ```
 
 `@add-section` is `[data-testid="add-section"]`. The attribute is only there for the tests, as in Testing Library, Playwright and Cypress, so a change of class or `id` for the CSS does not break the scenario.
+
+Or find the element by what the person sees, with no attribute to add:
+
+```toml
+steps = [
+  { fill = "label=Email", with = "ana@example.com" },
+  { click = "text=Sign in" },
+  { wait-for = "text=Wrong password" },
+]
+```
+
+| | |
+|---|---|
+| `text=Sign in` | The innermost element whose text is exactly "Sign in", spaces at the ends and repeated ones aside |
+| `label=Email` | The field of the `<label>` whose text is "Email", by `for` or around it, or the element with `aria-label="Email"` |
+
+Of several elements, the first one on screen is used: a hidden copy of a button, such as the one of a closed mobile menu, is left aside. The text changes with the language of the site, and `@` does not.
 
 ## Only the screen
 
