@@ -15,7 +15,10 @@ use base64::Engine;
 use headless_chrome::LaunchOptions;
 use headless_chrome::Tab;
 use headless_chrome::browser::tab::RequestPausedDecision;
+use headless_chrome::browser::tab::element::Element;
 use headless_chrome::browser::transport::Transport;
+use headless_chrome::protocol::cdp::CSS;
+use headless_chrome::protocol::cdp::DOM;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Fetch;
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
@@ -25,6 +28,7 @@ use headless_chrome::protocol::cdp::Page::CaptureScreenshot;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
 use headless_chrome::protocol::cdp::Page::GetLayoutMetrics;
 use headless_chrome::protocol::cdp::Page::Viewport;
+use headless_chrome::protocol::cdp::Runtime;
 use headless_chrome::protocol::cdp::types::Event;
 use url::Url;
 
@@ -291,6 +295,15 @@ pub enum Step {
 	Click {
 		selector: String,
 	},
+	/// Moves the mouse over the element, for a menu that opens with `:hover`.
+	Hover {
+		selector: String,
+	},
+	/// Presses a key, such as `Enter` or `Escape`, in the element that has the
+	/// focus: the field of the last `Fill`, or the page.
+	Press {
+		key: String,
+	},
 	/// Waits for the element to appear.
 	WaitFor {
 		selector: String,
@@ -298,38 +311,40 @@ pub enum Step {
 }
 
 impl Step {
-	fn selector(&self) -> &str {
+	fn selector(&self) -> Option<&str> {
 		match self {
-			Self::Fill { selector, .. } | Self::Click { selector } | Self::WaitFor { selector } => {
-				selector
-			}
+			Self::Fill { selector, .. }
+			| Self::Click { selector }
+			| Self::Hover { selector }
+			| Self::WaitFor { selector } => Some(selector),
+			Self::Press { .. } => None,
 		}
 	}
 
 	/// The CSS selector, with `@name` written out.
-	fn css(&self) -> String {
-		let selector = self.selector();
+	fn css(&self) -> Option<String> {
+		let selector = self.selector()?;
 
-		match selector.strip_prefix('@') {
+		Some(match selector.strip_prefix('@') {
 			Some(name) => format!(
 				"[data-testid=\"{}\"]",
 				name.replace('\\', "\\\\").replace('"', "\\\"")
 			),
 			None => selector.to_string(),
-		}
+		})
 	}
 }
 
 impl std::fmt::Display for Step {
 	/// Without the value, which may be a password.
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let name = match self {
-			Self::Fill { .. } => "fill",
-			Self::Click { .. } => "click",
-			Self::WaitFor { .. } => "wait-for",
-		};
-
-		write!(f, "{name} {}", self.selector())
+		match self {
+			Self::Fill { selector, .. } => write!(f, "fill {selector}"),
+			Self::Click { selector } => write!(f, "click {selector}"),
+			Self::Hover { selector } => write!(f, "hover {selector}"),
+			Self::Press { key } => write!(f, "press {key}"),
+			Self::WaitFor { selector } => write!(f, "wait-for {selector}"),
+		}
 	}
 }
 
@@ -491,6 +506,7 @@ impl Browser {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
 			requests: Arc::default(),
+			hovering: Mutex::default(),
 		};
 		page.emulate(device)?;
 		page.load(url)?;
@@ -506,6 +522,7 @@ impl Browser {
 		let page = Page {
 			tab: context.new_tab().map_err(err)?,
 			requests: Arc::default(),
+			hovering: Mutex::default(),
 		};
 		page.emulate(device)?;
 		page.enter(world, url)?;
@@ -820,14 +837,32 @@ impl Page {
 	}
 
 	fn step(&self, step: &Step) -> Result<()> {
-		let selector = &step.css();
-		self.wait_visible(selector, matches!(step, Step::Click { .. }))?;
+		if let Step::Press { key } = step {
+			self.tab.press_key(key).map_err(err)?;
+
+			return Ok(());
+		}
+
+		let selector = &step.css().expect("every other step has a selector");
+
+		self.wait_visible(
+			selector,
+			matches!(step, Step::Click { .. } | Step::Hover { .. }),
+		)?;
 
 		match step {
-			Step::WaitFor { .. } => Ok(()),
+			Step::WaitFor { .. } | Step::Press { .. } => Ok(()),
 			Step::Click { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
+				self.keep_hover(&element)?;
 				element.click().map_err(err)?;
+
+				Ok(())
+			}
+			Step::Hover { .. } => {
+				let element = self.tab.find_element(selector).map_err(err)?;
+				element.move_mouse_over().map_err(err)?;
+				self.force_hover(&element)?;
 
 				Ok(())
 			}
@@ -948,6 +983,8 @@ pub(crate) struct Page {
 	tab: Arc<Tab>,
 	/// Requests in progress, for pages served at a URL.
 	requests: Arc<Mutex<HashSet<String>>>,
+	/// Whether a `hover` put elements in `:hover`.
+	hovering: Mutex<bool>,
 }
 
 impl Drop for Page {
@@ -1027,6 +1064,105 @@ impl Page {
 		}
 
 		self.capture(None)
+	}
+
+	/// Keeps `element` and its ancestors in `:hover`, as DevTools does, until
+	/// the mouse leaves them. The mouse alone is not enough: the page moves under
+	/// it while the screenshot is prepared, and headless Chrome only applies
+	/// `:hover` when it paints. They are listed in the page, since the ids of
+	/// the nodes change whenever an element is looked up.
+	fn force_hover(&self, element: &Element) -> Result<()> {
+		self.move_hover(
+			element,
+			"function() { const old = window[Symbol.for('html-snap hover')] || [], now = []; \
+			 for (let e = this; e; e = e.parentElement) now.push(e); \
+			 window[Symbol.for('html-snap hover')] = now; return old.filter(e => !now.includes(e)); }",
+		)?;
+		*self.hovering.lock().unwrap_or_else(|e| e.into_inner()) = true;
+
+		Ok(())
+	}
+
+	/// The mouse goes to `element`: what holds it stays in `:hover`, such as the
+	/// menu of an item, and the rest of the last `hover` ends.
+	fn keep_hover(&self, element: &Element) -> Result<()> {
+		if !*self.hovering.lock().unwrap_or_else(|e| e.into_inner()) {
+			return Ok(());
+		}
+
+		self.move_hover(
+			element,
+			"function() { const old = window[Symbol.for('html-snap hover')] || []; \
+			 window[Symbol.for('html-snap hover')] = old.filter(e => e.contains(this)); \
+			 return old.filter(e => !e.contains(this)); }",
+		)
+	}
+
+	/// Runs `update` on `element`, which changes the list of elements in
+	/// `:hover` and returns the ones that left it; then applies the list.
+	fn move_hover(&self, element: &Element, update: &str) -> Result<()> {
+		self
+			.tab
+			.call_method(DOM::Enable {
+				include_whitespace: None,
+			})
+			.map_err(err)?;
+		self.tab.call_method(CSS::Enable(None)).map_err(err)?;
+
+		let left = self.nodes(element, update)?;
+		let now = self.nodes(
+			element,
+			"function() { return window[Symbol.for('html-snap hover')] || []; }",
+		)?;
+
+		for (nodes, classes) in [(left, Vec::new()), (now, vec!["hover".to_string()])] {
+			for node_id in nodes {
+				self
+					.tab
+					.call_method(CSS::ForcePseudoState {
+						node_id,
+						forced_pseudo_classes: classes.clone(),
+					})
+					.map_err(err)?;
+			}
+		}
+
+		Ok(())
+	}
+
+	/// The nodes of the elements that `function`, run on `element`, returns.
+	fn nodes(&self, element: &Element, function: &str) -> Result<Vec<DOM::NodeId>> {
+		let Some(array) = element
+			.call_js_fn(function, Vec::new(), false)
+			.map_err(err)?
+			.object_id
+		else {
+			return Ok(Vec::new());
+		};
+		let properties = self
+			.tab
+			.call_method(Runtime::GetProperties {
+				object_id: array,
+				own_properties: Some(true),
+				accessor_properties_only: None,
+				generate_preview: None,
+				non_indexed_properties_only: None,
+			})
+			.map_err(err)?
+			.result;
+
+		properties
+			.into_iter()
+			.filter(|p| p.name.parse::<usize>().is_ok())
+			.filter_map(|p| p.value?.object_id)
+			.map(|object_id| {
+				self
+					.tab
+					.call_method(DOM::RequestNode { object_id })
+					.map(|node| node.node_id)
+					.map_err(err)
+			})
+			.collect()
 	}
 
 	/// Content scrolled inside an element (`body`, a `div`, also inside shadow
@@ -1145,10 +1281,32 @@ mod tests {
 				selector: selector.into(),
 			}
 			.css()
+			.unwrap()
 		};
 
 		assert_eq!(css("@submit"), "[data-testid=\"submit\"]");
 		assert_eq!(css(r#"@a"b\c"#), r#"[data-testid="a\"b\\c"]"#);
 		assert_eq!(css("#submit"), "#submit");
+	}
+
+	#[test]
+	fn names_steps_without_their_value() {
+		let steps = [
+			Step::Fill {
+				selector: "#password".into(),
+				value: "secret".into(),
+			},
+			Step::Hover {
+				selector: "@menu".into(),
+			},
+			Step::Press {
+				key: "Enter".into(),
+			},
+		];
+
+		assert_eq!(
+			steps.map(|step| step.to_string()),
+			["fill #password", "hover @menu", "press Enter"]
+		);
 	}
 }

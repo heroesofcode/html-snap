@@ -46,6 +46,22 @@ fn site() -> String {
 				 <input id=terms type=checkbox><textarea id=note></textarea><input id=color type=color>\
 				 <input id=time type=time><input id=at type=datetime-local><input id=volume type=range>"
 			}
+			"/keys" => {
+				"<meta name=viewport content='width=device-width'>\
+				 <nav id=nav>Menu <span id=sub hidden>Opened</span></nav>\
+				 <form action='/search'><input id=q name=q></form>\
+				 <script>nav.onmouseenter = () => sub.hidden = false</script>"
+			}
+			"/search?q=ana" => "<p>Results for ana</p>",
+			// Taller than the screen, with a scrollbar, and a menu at its center.
+			"/hover" => {
+				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
+				 #nav { position: absolute; top: 1500px; left: calc(50% - 4px); width: 8px; height: 8px; background: blue } \
+				 #nav:hover { background: red } #move { position: absolute; top: 1450px } \
+				 #menu { position: absolute; top: 1400px } #pick { display: none } #menu:hover #pick { display: inline }</style>\
+				 <div id=menu><span id=open>Menu</span> <button id=pick onclick=\"out.textContent = 'Picked'\">Pick</button></div><p id=out></p>\
+				 <div id=nav></div><input id=move oninput=\"nav.style.left = '0'\">"
+			}
 			"/mobile-away" => {
 				"<meta name=viewport content='width=device-width'><p>Here</p>\
 				 <script>if (innerWidth < 600) location = 'http://127.0.0.1:1/'</script>"
@@ -184,6 +200,84 @@ fn clicks_a_moving_element() {
 	let dir = html_snap::scenario_snapshot_dir("menu", &root.join("tests/snapshots"));
 	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
 	assert!(snap.contains("Chosen"), "{snap}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn hovers_and_presses_keys() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let site = site();
+	let config = |steps: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!("url = '{site}'\n[[scenario]]\nname = 'keys'\npage = '/keys'\nsteps = [{steps}]\n"),
+		)
+		.unwrap();
+	};
+	let snap = || {
+		let dir = html_snap::scenario_snapshot_dir("keys", &root.join("tests/snapshots"));
+
+		std::fs::read_to_string(dir.join("page.snap")).unwrap()
+	};
+
+	config("{ hover = '#nav' }");
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+	assert!(
+		snap().contains("<span id=\"sub\">Opened</span>"),
+		"{}",
+		snap()
+	);
+
+	config("{ fill = '#q', with = 'ana' }, { press = 'Enter' }, { wait-for = 'p' }");
+	let (ok, text) = run(root, &["--accept"]);
+	assert!(ok, "{text}");
+	assert!(snap().contains("Results for ana"), "{}", snap());
+
+	// Only CSS knows the mouse is there, and the screenshot must still show it,
+	// also if the menu moved; until a click puts the mouse elsewhere.
+	let hovered = |full_page: bool, steps: &str| {
+		std::fs::write(
+			root.join("html-snap.toml"),
+			format!(
+				"url = '{site}'\n[[scenario]]\nname = 'hover'\npage = '/hover'\nfull-page = {full_page}\n\
+				 steps = [{steps}]\n"
+			),
+		)
+		.unwrap();
+		let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+		assert!(ok, "{text}");
+
+		let dir = html_snap::scenario_snapshot_dir("hover", &root.join("tests/snapshots"));
+		let png = image::open(dir.join("desktop.png")).unwrap().to_rgb8();
+
+		png.pixels().any(|p| p.0 == [255, 0, 0])
+	};
+
+	// An item that only shows while its menu is in :hover, next to what opens it.
+	hovered(true, "{ hover = '#open' }, { click = '#pick' }");
+	let dir = html_snap::scenario_snapshot_dir("hover", &root.join("tests/snapshots"));
+	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+	assert!(snap.contains("<p id=\"out\">Picked</p>"), "{snap}");
+
+	for full_page in [true, false] {
+		for (steps, shown) in [
+			("{ hover = '#nav' }", true),
+			("{ hover = '#nav' }, { fill = '#move', with = 'x' }", true),
+			("{ hover = '#nav' }, { click = '#move' }", false),
+		] {
+			assert_eq!(
+				hovered(full_page, steps),
+				shown,
+				"{steps}, full-page = {full_page}"
+			);
+		}
+	}
+
+	config("{ press = 'Entr' }");
+	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
+	assert!(!ok && text.contains("step 1 (press Entr)"), "{text}");
 }
 
 #[test]
