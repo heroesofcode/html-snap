@@ -57,7 +57,9 @@ fn site() -> String {
 			"/hover" => {
 				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
 				 #nav { position: absolute; top: 1500px; left: calc(50% - 4px); width: 8px; height: 8px; background: blue } \
-				 #nav:hover { background: red }</style><div id=nav></div>"
+				 #nav:hover { background: red } #below { position: absolute; top: 2900px } \
+				 #move { position: absolute; top: 1450px }</style>\
+				 <div id=nav></div><input id=below><input id=move oninput=\"nav.style.left = '0'\">"
 			}
 			"/mobile-away" => {
 				"<meta name=viewport content='width=device-width'><p>Here</p>\
@@ -232,13 +234,14 @@ fn hovers_and_presses_keys() {
 	assert!(ok, "{text}");
 	assert!(snap().contains("Results for ana"), "{}", snap());
 
-	// Only CSS knows the mouse is there, and the screenshot must still show it.
-	for full_page in [true, false] {
+	// Only CSS knows the mouse is there, and the screenshot must still show it;
+	// unless a later step took the page away from under the mouse.
+	let hovered = |full_page: bool, steps: &str| {
 		std::fs::write(
 			root.join("html-snap.toml"),
 			format!(
 				"url = '{site}'\n[[scenario]]\nname = 'hover'\npage = '/hover'\nfull-page = {full_page}\n\
-				 steps = [{{ hover = '#nav' }}]\n"
+				 steps = [{steps}]\n"
 			),
 		)
 		.unwrap();
@@ -247,8 +250,29 @@ fn hovers_and_presses_keys() {
 
 		let dir = html_snap::scenario_snapshot_dir("hover", &root.join("tests/snapshots"));
 		let png = image::open(dir.join("desktop.png")).unwrap().to_rgb8();
-		let red = png.pixels().filter(|p| p.0 == [255, 0, 0]).count();
-		assert!(red > 0, "full-page = {full_page}: the menu is not hovered");
+
+		png.pixels().any(|p| p.0 == [255, 0, 0])
+	};
+
+	for full_page in [true, false] {
+		assert!(
+			hovered(full_page, "{ hover = '#nav' }"),
+			"full-page = {full_page}"
+		);
+		assert!(
+			!hovered(
+				full_page,
+				"{ hover = '#nav' }, { fill = '#below', with = 'x' }"
+			),
+			"full-page = {full_page}"
+		);
+		assert!(
+			!hovered(
+				full_page,
+				"{ hover = '#nav' }, { fill = '#move', with = 'x' }"
+			),
+			"full-page = {full_page}"
+		);
 	}
 
 	config("{ press = 'Entr' }");

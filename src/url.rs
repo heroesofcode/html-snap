@@ -341,6 +341,7 @@ impl UrlChecker {
 			.map(|s| format!("{s} {{ visibility: hidden !important; }} "))
 			.collect();
 		page.stabilize(&hide)?;
+		page.hover_again();
 
 		if full_page {
 			page.full_screenshot()

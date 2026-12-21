@@ -15,6 +15,7 @@ use base64::Engine;
 use headless_chrome::LaunchOptions;
 use headless_chrome::Tab;
 use headless_chrome::browser::tab::RequestPausedDecision;
+use headless_chrome::browser::tab::point::Point;
 use headless_chrome::browser::transport::Transport;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Fetch;
@@ -829,6 +830,21 @@ impl Page {
 				.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
 		}
 
+		// A later step may have scrolled, or opened another page. `:hover` itself
+		// is only known once the page is painted.
+		let mut hovered = self.hovered.lock().unwrap_or_else(|e| e.into_inner());
+
+		if let Some((selector, point)) = hovered.as_ref() {
+			let js = format!(
+				"String(!!document.querySelector({selector:?})?.contains(document.elementFromPoint({}, {})))",
+				point.x, point.y
+			);
+
+			if self.eval_string(&js)? != "true" {
+				*hovered = None;
+			}
+		}
+
 		Ok(())
 	}
 
@@ -856,8 +872,10 @@ impl Page {
 			}
 			Step::Hover { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
-				element.move_mouse_over().map_err(err)?;
-				*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = Some(selector.clone());
+				element.scroll_into_view().map_err(err)?;
+				let point = element.get_midpoint().map_err(err)?;
+				self.tab.move_mouse_to_point(point).map_err(err)?;
+				*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = Some((selector.clone(), point));
 
 				Ok(())
 			}
@@ -978,8 +996,9 @@ pub(crate) struct Page {
 	tab: Arc<Tab>,
 	/// Requests in progress, for pages served at a URL.
 	requests: Arc<Mutex<HashSet<String>>>,
-	/// The element of the last `hover`, while the mouse is still over it.
-	hovered: Mutex<Option<String>>,
+	/// The element of the last `hover`, and where the mouse was put over it,
+	/// while it is still there.
+	hovered: Mutex<Option<(String, Point)>>,
 }
 
 impl Drop for Page {
@@ -1063,18 +1082,21 @@ impl Page {
 		self.capture(None)
 	}
 
-	/// Moves the mouse over the element of the last `hover` again: hiding the
-	/// scrollbars or resizing the page for a screenshot can move it away, and
-	/// close a menu opened with `:hover`. Not if it is gone.
-	fn hover_again(&self) {
+	/// Moves the mouse over the element of the last `hover` again, without
+	/// scrolling: hiding the scrollbars or resizing the page for a screenshot can
+	/// move it away, and close a menu opened with `:hover`.
+	pub(crate) fn hover_again(&self) {
 		let hovered = self
 			.hovered
 			.lock()
 			.unwrap_or_else(|e| e.into_inner())
 			.clone();
+		let point = hovered
+			.and_then(|(selector, _)| self.tab.find_element(&selector).ok())
+			.and_then(|element| element.get_midpoint().ok());
 
-		if let Some(element) = hovered.and_then(|selector| self.tab.find_element(&selector).ok()) {
-			let _ = element.move_mouse_over();
+		if let Some(point) = point {
+			let _ = self.tab.move_mouse_to_point(point);
 		}
 	}
 
