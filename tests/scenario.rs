@@ -58,11 +58,12 @@ fn site() -> String {
 				 <label>Kind <select name=k><option value=a>A</option><option value=b>B</option></select></label>\
 				 <input aria-label=Name name=n><p hidden>Find</p><button><span>Find</span></button></form>"
 			}
-			"/found?q=ana&k=b&n=x" => "<p>Found it</p>",
+			"/found?q=ana&k=b&n=x" => "Found it",
 			// Copies that are not on screen, before the ones that are.
 			"/copies" => {
 				"<input aria-label=Email oninput=\"a.textContent = 'first field'\">\
 				 <label>Email <input oninput=\"a.textContent = 'second field'\"></label>\
+				 <button onclick=\"b.textContent = 'hidden text'\"><span style='display: contents; visibility: hidden'>Go</span></button>\
 				 <button onclick=\"b.textContent = 'contents'\"><span style='display: contents'>Go</span></button>\
 				 <div style='display: none'><button onclick=\"c.textContent = 'none'\">Open</button></div>\
 				 <button onclick=\"c.textContent = 'open'\">Open</button>\

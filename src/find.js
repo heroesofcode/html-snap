@@ -22,12 +22,17 @@
 
   const wanted = text("text=");
   if (wanted) {
-    const all = [...document.body.querySelectorAll("*")].filter(
+    const all = [document.body, ...document.body.querySelectorAll("*")].filter(
       (el) => !["SCRIPT", "STYLE", "TEMPLATE"].includes(el.tagName) && norm(el.textContent) === wanted,
     );
     const innermost = all.filter((el) => !all.some((other) => other !== el && el.contains(other)));
 
-    return first(inOrder(innermost.map(boxed)));
+    // Visible if its box is, and the text itself is not `visibility: hidden`.
+    const seen = (el) => shown(boxed(el)) && getComputedStyle(el).visibility === "visible";
+    const ordered = inOrder(innermost);
+    const match = ordered.find(seen) ?? ordered[0] ?? null;
+
+    return match && seen(match) ? boxed(match) : match;
   }
 
   const label = text("label=");
