@@ -845,12 +845,6 @@ impl Page {
 
 		let selector = &step.css().expect("every other step has a selector");
 
-		// The mouse leaves the element of the last `hover`, unless it goes to
-		// something inside it, such as an item of its menu.
-		if matches!(step, Step::Click { .. }) && !self.inside_hovered(selector)? {
-			self.unforce_hover();
-		}
-
 		self.wait_visible(
 			selector,
 			matches!(step, Step::Click { .. } | Step::Hover { .. }),
@@ -860,6 +854,16 @@ impl Page {
 			Step::WaitFor { .. } | Step::Press { .. } => Ok(()),
 			Step::Click { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
+				// The mouse goes there: what holds it stays in `:hover`, such as
+				// the menu of an item.
+				if !self
+					.hovered
+					.lock()
+					.unwrap_or_else(|e| e.into_inner())
+					.is_empty()
+				{
+					self.keep_hover(&self.with_ancestors(&element)?);
+				}
 				element.click().map_err(err)?;
 
 				Ok(())
@@ -867,7 +871,7 @@ impl Page {
 			Step::Hover { .. } => {
 				let element = self.tab.find_element(selector).map_err(err)?;
 				element.move_mouse_over().map_err(err)?;
-				self.force_hover(selector, &element)?;
+				self.force_hover(&element)?;
 
 				Ok(())
 			}
@@ -988,9 +992,9 @@ pub(crate) struct Page {
 	tab: Arc<Tab>,
 	/// Requests in progress, for pages served at a URL.
 	requests: Arc<Mutex<HashSet<String>>>,
-	/// The element of the last `hover`, and the nodes kept in `:hover`: it and
-	/// its ancestors.
-	hovered: Mutex<Option<(String, Vec<DOM::NodeId>)>>,
+	/// The nodes kept in `:hover`: the element of the last `hover` and its
+	/// ancestors, as long as the mouse is in them.
+	hovered: Mutex<Vec<DOM::NodeId>>,
 }
 
 impl Drop for Page {
@@ -1075,8 +1079,7 @@ impl Page {
 	/// Keeps `element` and its ancestors in `:hover`, as DevTools does. The
 	/// mouse alone is not enough: the page moves under it while the screenshot
 	/// is prepared, and headless Chrome only applies `:hover` when it paints.
-	fn force_hover(&self, selector: &str, element: &Element) -> Result<()> {
-		self.unforce_hover();
+	fn force_hover(&self, element: &Element) -> Result<()> {
 		self
 			.tab
 			.call_method(DOM::Enable {
@@ -1085,6 +1088,41 @@ impl Page {
 			.map_err(err)?;
 		self.tab.call_method(CSS::Enable(None)).map_err(err)?;
 
+		let nodes = self.with_ancestors(element)?;
+		self.keep_hover(&nodes);
+
+		for &node_id in &nodes {
+			self
+				.tab
+				.call_method(CSS::ForcePseudoState {
+					node_id,
+					forced_pseudo_classes: vec!["hover".to_string()],
+				})
+				.map_err(err)?;
+		}
+
+		*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = nodes;
+
+		Ok(())
+	}
+
+	/// Ends the `:hover` of the nodes not in `nodes`: the mouse went to an
+	/// element of which they are not ancestors. The others may be gone.
+	fn keep_hover(&self, nodes: &[DOM::NodeId]) {
+		let mut hovered = self.hovered.lock().unwrap_or_else(|e| e.into_inner());
+
+		for &node_id in hovered.iter().filter(|node| !nodes.contains(node)) {
+			let _ = self.tab.call_method(CSS::ForcePseudoState {
+				node_id,
+				forced_pseudo_classes: Vec::new(),
+			});
+		}
+
+		hovered.retain(|node| nodes.contains(node));
+	}
+
+	/// The nodes of `element` and of its ancestors.
+	fn with_ancestors(&self, element: &Element) -> Result<Vec<DOM::NodeId>> {
 		let ancestors = element
 			.call_js_fn(
 				"function() { const all = []; for (let e = this; e; e = e.parentElement) all.push(e); return all; }",
@@ -1105,66 +1143,19 @@ impl Page {
 			})
 			.map_err(err)?
 			.result;
-		let mut nodes = Vec::new();
 
-		for object_id in properties
+		properties
 			.into_iter()
 			.filter(|p| p.name.parse::<usize>().is_ok())
 			.filter_map(|p| p.value?.object_id)
-		{
-			let node_id = self
-				.tab
-				.call_method(DOM::RequestNode { object_id })
-				.map_err(err)?
-				.node_id;
-			self
-				.tab
-				.call_method(CSS::ForcePseudoState {
-					node_id,
-					forced_pseudo_classes: vec!["hover".to_string()],
-				})
-				.map_err(err)?;
-			nodes.push(node_id);
-		}
-
-		*self.hovered.lock().unwrap_or_else(|e| e.into_inner()) = Some((selector.to_string(), nodes));
-
-		Ok(())
-	}
-
-	/// Whether the element of `selector` is the one of the last `hover`, or
-	/// inside it.
-	fn inside_hovered(&self, selector: &str) -> Result<bool> {
-		let hovered = self
-			.hovered
-			.lock()
-			.unwrap_or_else(|e| e.into_inner())
-			.clone();
-		let Some((hovered, _)) = hovered else {
-			return Ok(false);
-		};
-		let js = format!(
-			"String(!!document.querySelector({hovered:?})?.contains(document.querySelector({selector:?})))"
-		);
-
-		Ok(self.eval_string(&js)? == "true")
-	}
-
-	/// Ends the `:hover` of the last `hover`: the mouse went elsewhere. The
-	/// elements may be gone.
-	fn unforce_hover(&self) {
-		let hovered = self
-			.hovered
-			.lock()
-			.unwrap_or_else(|e| e.into_inner())
-			.take();
-
-		for node_id in hovered.map(|(_, nodes)| nodes).unwrap_or_default() {
-			let _ = self.tab.call_method(CSS::ForcePseudoState {
-				node_id,
-				forced_pseudo_classes: Vec::new(),
-			});
-		}
+			.map(|object_id| {
+				self
+					.tab
+					.call_method(DOM::RequestNode { object_id })
+					.map(|node| node.node_id)
+					.map_err(err)
+			})
+			.collect()
 	}
 
 	/// Content scrolled inside an element (`body`, a `div`, also inside shadow

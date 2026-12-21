@@ -44,7 +44,7 @@ steps = [{ click = "button[type=submit]" }]
 |---|---|
 | `{ fill = "#email", with = "ana@example.com" }` | Write in a field, or choose the `value` of a `<select>`. For a checkbox or a radio button, use `click` |
 | `{ click = "button" }` | Click an element |
-| `{ hover = "#menu" }` | Move the mouse over an element, for a menu that opens with `:hover` or `mouseenter`. Its `:hover` stays until a `click` outside it or another `hover`, also in the screenshots. A menu closed by `mouseleave` closes as in the browser, if the page moves under the mouse |
+| `{ hover = "#menu" }` | Move the mouse over an element, for a menu that opens with `:hover` or `mouseenter`. Its `:hover` stays, also in the screenshots, until a `click` elsewhere or another `hover`: clicking an item of its menu keeps the menu open. A menu closed by `mouseleave` closes as in the browser, if the page moves under the mouse |
 | `{ press = "Enter" }` | Press a key in the element that has the focus: the field of the last `fill`, or the page. `Enter` sends a form, `Escape` closes a dialog. Other keys: `Tab`, `ArrowDown`, `Backspace` and the names of [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values) |
 | `{ wait-for = ".error" }` | Wait for an element to appear |
 
