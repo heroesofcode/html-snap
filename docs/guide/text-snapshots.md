@@ -53,6 +53,7 @@ Line endings do not matter: a `page.snap` checked out with CRLF by Git for Windo
 | `--scenario <name>` | Check only this [scenario](/guide/scenarios) |
 | `--ignore <selector>` | Leave elements out of the snapshots of a site |
 | `--accept` | Save new and changed snapshots and pass |
+| `--visual` | Compare screenshots on every run and fail on pixel changes. Requires a Chromium-based browser |
 | `--review` | Review new and changed snapshots right after |
 | `-d`, `--device <desktop\|mobile>` | Devices to take screenshots on. Default: both |
 | `--snapshots <dir>` | Where snapshots are stored. Default: `tests/snapshots` |
@@ -74,7 +75,7 @@ Changed region: x 473..806, y 387..438 (334x52 px)
 Diff image: tests/snapshots/site/index.html/desktop.diff.png
 ```
 
-- Only `page.snap` decides whether the check passes. Screenshots depend on the system and its fonts, so one taken on macOS never quite matches one taken on Linux; the text snapshot does.
-- A page that did not change does not open the browser.
+- By default, `page.snap` decides whether the check passes. With [`--visual`](/guide/screenshots#flag-visual-changes), screenshots also need to match.
+- For HTML files, a matching text snapshot skips the browser by default.
 - Screenshots need a Chromium-based browser. Without one, a warning is shown and only the text snapshots are checked.
 - `--accept` saves the screenshots of every page.

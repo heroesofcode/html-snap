@@ -223,6 +223,19 @@ pub fn check_page(
 	devices: &[Device],
 	mode: UpdateMode,
 ) -> PageCheck {
+	check_page_with_screenshots(root, html_path, snapshots, devices, mode, false)
+}
+
+/// Like [`check_page`], with the option to take screenshots even when the
+/// text snapshot matches.
+pub fn check_page_with_screenshots(
+	root: &Path,
+	html_path: &Path,
+	snapshots: &Path,
+	devices: &[Device],
+	mode: UpdateMode,
+	always_capture: bool,
+) -> PageCheck {
 	let dir = crate::html::snapshot_dir(root, html_path, snapshots);
 	// A pending text snapshot is removed when the page matches again: then the
 	// screenshots taken with it are stale too.
@@ -237,7 +250,9 @@ pub fn check_page(
 	if check.text.is_ok() && mode != UpdateMode::Always {
 		remove_stale(&dir, text_was_pending, mode);
 
-		return check;
+		if !always_capture {
+			return check;
+		}
 	}
 
 	if devices.is_empty() {

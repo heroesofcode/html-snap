@@ -82,6 +82,7 @@ pub struct UrlChecker {
 	ignore: Vec<String>,
 	selectors: Vec<Selector>,
 	world: World,
+	always_capture: bool,
 }
 
 /// What [`UrlChecker::check`] found for one page.
@@ -136,6 +137,7 @@ impl UrlChecker {
 			ignore: ignore.to_vec(),
 			selectors,
 			world: World::default(),
+			always_capture: false,
 		})
 	}
 
@@ -149,6 +151,12 @@ impl UrlChecker {
 	/// Blocks the requests of a page to any other site: APIs, fonts, scripts.
 	pub fn offline(mut self) -> Self {
 		self.world.offline = true;
+		self
+	}
+
+	/// Takes screenshots even when the text snapshot matches.
+	pub fn always_capture_screenshots(mut self) -> Self {
+		self.always_capture = true;
 		self
 	}
 
@@ -169,7 +177,8 @@ impl UrlChecker {
 
 	/// Checks the page at `url` against `page.snap` in [`url_snapshot_dir`]. As
 	/// with files, screenshots on `devices` are taken when the page is new or
-	/// changed, and do not fail the check.
+	/// changed (or when requested by [`Self::always_capture_screenshots`]),
+	/// and do not fail the check.
 	///
 	/// A page that cannot be opened fails. One answered with an error status
 	/// (404, 500) is compared like any other: the status is in the snapshot.
@@ -249,10 +258,11 @@ impl UrlChecker {
 		// Nothing is saved until every device is done: a step that cannot be done
 		// in one, such as a button hidden on mobile, is a failure. Each
 		// screenshot is taken as soon as its page is ready.
-		let changed = mode == UpdateMode::Always || !crate::html::is_saved(dir, &text);
+		let capture =
+			self.always_capture || mode == UpdateMode::Always || !crate::html::is_saved(dir, &text);
 		let mut shots = Vec::new();
 
-		if changed && devices.contains(&Device::Desktop) {
+		if capture && devices.contains(&Device::Desktop) {
 			shots.push((
 				Device::Desktop,
 				self.screenshot(&desktop, Device::Desktop, full_page),
@@ -263,7 +273,7 @@ impl UrlChecker {
 
 		for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
 			if steps.is_empty() {
-				if changed {
+				if capture {
 					let page = browser.open_url(url, device, &self.world);
 					shots.push((
 						device,
@@ -275,7 +285,7 @@ impl UrlChecker {
 			}
 
 			match self.open(&browser, url, steps, device) {
-				Ok(page) if changed => shots.push((device, self.screenshot(&page, device, full_page))),
+				Ok(page) if capture => shots.push((device, self.screenshot(&page, device, full_page))),
 				Ok(_) => {}
 				Err(msg) => {
 					// The desktop text matches again: what was pending is stale.
@@ -296,7 +306,9 @@ impl UrlChecker {
 		if check.text.is_ok() && mode != UpdateMode::Always {
 			crate::page::remove_stale(dir, was_pending, mode);
 
-			return UrlCheck { page: check, links };
+			if !self.always_capture {
+				return UrlCheck { page: check, links };
+			}
 		}
 
 		for (device, png) in shots {
