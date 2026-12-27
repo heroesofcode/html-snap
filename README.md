@@ -1,10 +1,10 @@
 # html-snap
 
-[![crates.io](https://img.shields.io/crates/v/html-snap.svg)](https://crates.io/crates/html-snap)
-[![npm](https://img.shields.io/npm/v/html-snap.svg)](https://www.npmjs.com/package/html-snap)
-[![PyPI](https://img.shields.io/pypi/v/html-snap.svg)](https://pypi.org/project/html-snap/)
+[![crates.io](https://img.shields.io/crates/v/html-snap.svg?color=orange)](https://crates.io/crates/html-snap)
+[![npm](https://img.shields.io/npm/v/html-snap.svg?color=CB3837)](https://www.npmjs.com/package/html-snap)
+[![PyPI](https://img.shields.io/pypi/v/html-snap.svg?color=3775A9)](https://pypi.org/project/html-snap/)
 [![docs.rs](https://img.shields.io/docsrs/html-snap)](https://docs.rs/html-snap)
-[![site](https://img.shields.io/badge/site-html--snap-orange)](https://heroesofcode.github.io/html-snap/)
+[![site](https://img.shields.io/badge/site-html--snap-7C3AED)](https://heroesofcode.github.io/html-snap/)
 
 Snapshot tests for HTML pages, written in Rust 🦀. If a page changes, the test fails and shows you what changed:
 
