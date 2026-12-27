@@ -49,6 +49,7 @@ pub use page::assert_scenarios;
 pub use page::assert_snapshot;
 pub use page::check_page;
 pub use page::check_page_screenshot;
+pub use page::check_page_with_screenshots;
 pub use page::screenshot;
 pub use settings::UpdateMode;
 pub use url::Scenario;

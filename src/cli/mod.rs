@@ -22,7 +22,7 @@ use html_snap::Scenario;
 use html_snap::Screenshot;
 use html_snap::UpdateMode;
 use html_snap::UrlChecker;
-use html_snap::check_page;
+use html_snap::check_page_with_screenshots;
 use html_snap::review::Pending;
 use html_snap::review::find_pending;
 
@@ -54,8 +54,8 @@ enum Command {
 	///
 	/// When a page is new or changed, its screenshots (`desktop.png`,
 	/// `mobile.png`) are taken too, and a changed one gets a `.diff.png`, to see
-	/// what changed. They never fail the check. They need a Chromium-based
-	/// browser; without one, only the text snapshots are checked.
+	/// what changed. Use --visual to check screenshots on every run and fail
+	/// when they change. Screenshots need a Chromium-based browser.
 	///
 	/// With a `url` in `html-snap.toml`, at the root, the pages of that site are
 	/// checked instead of files. Its scenarios are checked too.
@@ -87,6 +87,10 @@ enum Command {
 		/// Save new and changed snapshots, and pass.
 		#[arg(long, conflicts_with = "review")]
 		accept: bool,
+		/// Compare screenshots on every run and fail on pixel changes.
+		/// Requires a Chromium-based browser.
+		#[arg(long)]
+		visual: bool,
 		/// Review the new and changed snapshots afterwards.
 		#[arg(long)]
 		review: bool,
@@ -130,6 +134,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 			ignore,
 			snapshots,
 			accept,
+			visual,
 			review,
 			device,
 		} => {
@@ -140,6 +145,11 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 			};
 
 			let devices = devices(device);
+			let options = TestOptions {
+				devices: &devices,
+				mode,
+				visual: *visual,
+			};
 			let config = if paths.is_empty() {
 				Config::read(&cli.root)?
 			} else {
@@ -159,14 +169,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				}
 
 				let tally = if scenario.is_empty() {
-					test(
-						&cli.root,
-						paths,
-						snapshots,
-						&devices,
-						mode,
-						scenarios.is_empty(),
-					)?
+					test(&cli.root, paths, snapshots, &options, scenarios.is_empty())?
 				} else {
 					Tally::default()
 				};
@@ -175,12 +178,11 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 					tally.finish()
 				} else {
 					test_site(
-						&checker(&config, ignore)?,
+						checker(&config, ignore)?,
 						&cli.root.join(snapshots),
 						Pages::new(&[], None)?,
 						&scenarios,
-						&devices,
-						mode,
+						&options,
 						tally,
 					)
 				}
@@ -194,12 +196,11 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				};
 
 				test_site(
-					&checker,
+					checker,
 					&cli.root.join(snapshots),
 					pages,
 					&scenarios,
-					&devices,
-					mode,
+					&options,
 					Tally::default(),
 				)
 			};
@@ -257,16 +258,18 @@ impl Tally {
 	}
 }
 
-/// Checks every page against its text snapshot. Only `page.snap` decides: the screenshots are there to see what
-/// changed, since they depend on the system and its fonts. They are taken when
-/// the text snapshot is new or changed, or with `--accept`, so a page that did
-/// not change never opens the browser. Finding no page is a mistake if `required`.
+struct TestOptions<'a> {
+	devices: &'a [Device],
+	mode: UpdateMode,
+	visual: bool,
+}
+
+/// Checks every HTML file. Finding no page is a mistake if `required`.
 fn test(
 	root: &Path,
 	paths: &[PathBuf],
 	snapshots: &Path,
-	devices: &[Device],
-	mode: UpdateMode,
+	options: &TestOptions<'_>,
 	required: bool,
 ) -> Result<Tally> {
 	let snapshots = root.join(snapshots);
@@ -279,16 +282,23 @@ fn test(
 	let mut tally = Tally::default();
 	// Emptied when the browser cannot be started (none was found): the check
 	// goes on with the text snapshots.
-	let mut devices = devices;
+	let mut devices = options.devices;
 
 	for page in &pages {
-		let check = check_page(root, page, &snapshots, devices, mode);
+		let check = check_page_with_screenshots(
+			root,
+			page,
+			&snapshots,
+			devices,
+			options.mode,
+			options.visual,
+		);
 
-		if check.browser_error.is_some() {
+		if check.browser_error.is_some() && !options.visual {
 			devices = &[];
 		}
 
-		tally.add(report(&page.display().to_string(), &check));
+		tally.add(report(&page.display().to_string(), &check, options.visual));
 	}
 
 	Ok(tally)
@@ -336,24 +346,33 @@ fn site_pages(
 /// Checks pages served at a URL, and prints the total with the ones already in
 /// `tally`; returns whether all of them matched.
 fn test_site(
-	checker: &UrlChecker,
+	checker: UrlChecker,
 	snapshots: &Path,
 	mut pages: Pages,
 	scenarios: &[Scenario],
-	devices: &[Device],
-	mode: UpdateMode,
+	options: &TestOptions<'_>,
 	mut tally: Tally,
 ) -> bool {
+	let checker = if options.visual {
+		checker.always_capture_screenshots()
+	} else {
+		checker
+	};
+
 	while let Some(url) = pages.next() {
-		let check = checker.check(url.as_str(), snapshots, devices, mode);
+		let check = checker.check(url.as_str(), snapshots, options.devices, options.mode);
 		pages.add_links(&url, &check.links, snapshots);
 
-		tally.add(report(url.as_str(), &check.page));
+		tally.add(report(url.as_str(), &check.page, options.visual));
 	}
 
 	for scenario in scenarios {
-		let check = checker.check_scenario(scenario, snapshots, devices, mode);
-		tally.add(report(&format!("scenario {}", scenario.name), &check));
+		let check = checker.check_scenario(scenario, snapshots, options.devices, options.mode);
+		tally.add(report(
+			&format!("scenario {}", scenario.name),
+			&check,
+			options.visual,
+		));
 	}
 
 	let ok = tally.finish();
@@ -366,14 +385,26 @@ fn test_site(
 }
 
 /// Prints what was found for a page; returns whether it passed.
-fn report(page: &str, check: &PageCheck) -> bool {
+fn report(page: &str, check: &PageCheck, visual: bool) -> bool {
+	let visual_failed = visual
+		&& (check.browser_error.is_some()
+			|| check
+				.screenshots
+				.iter()
+				.any(|(_, s)| !matches!(s, Screenshot::Matched)));
+
 	match &check.text {
+		Ok(()) if visual_failed => println!("FAIL  {page}"),
 		Ok(()) => println!("ok    {page}"),
 		Err(msg) => println!("FAIL  {page}\n{msg}\n"),
 	}
 
 	if let Some(e) = &check.browser_error {
-		eprintln!("warning: screenshots skipped: {e}\n");
+		if visual {
+			eprintln!("error: --visual requires screenshots: {e}\n");
+		} else {
+			eprintln!("warning: screenshots skipped: {e}\n");
+		}
 	}
 
 	for (device, screenshot) in &check.screenshots {
@@ -384,12 +415,13 @@ fn report(page: &str, check: &PageCheck) -> bool {
 				println!("FAIL  {page} ({})\n{msg}\n", device.name())
 			}
 			Screenshot::NotTaken(e) => {
-				eprintln!("warning: no {} screenshot of {page}: {e}\n", device.name())
+				let level = if visual { "error" } else { "warning" };
+				eprintln!("{level}: no {} screenshot of {page}: {e}\n", device.name())
 			}
 		}
 	}
 
-	check.passed()
+	check.passed() && !visual_failed
 }
 
 /// The chosen devices, or desktop and mobile if none was.
