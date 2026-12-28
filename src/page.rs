@@ -149,10 +149,10 @@ fn failure(check: &PageCheck) -> Option<String> {
 /// What [`check_page`] found for one page.
 #[derive(Debug)]
 pub struct PageCheck {
-	/// The text snapshot: the failure message if the page is new or changed.
+	/// Failures from the text snapshots or from running the scenario.
 	pub text: Result<(), String>,
-	/// The screenshots taken, by device. None are taken when the text snapshot
-	/// matched, unless updating.
+	/// The screenshots taken, by device. Scenarios may include several
+	/// screenshots per device, one per checkpoint and one at the end.
 	pub screenshots: Vec<(Device, Screenshot)>,
 	/// Set when the browser could not be started (none was found): no
 	/// screenshot was taken.

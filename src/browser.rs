@@ -3,6 +3,7 @@
 //! at the binary): see [`crate::finder`].
 
 use std::collections::HashSet;
+use std::io::Cursor;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -313,15 +314,22 @@ pub enum Step {
 	WaitFor {
 		selector: String,
 	},
+	/// Compares the page at this point in the scenario. If given, `selector`
+	/// limits the screenshot to the element's bounding box.
+	Checkpoint {
+		name: String,
+		selector: Option<String>,
+	},
 }
 
 impl Step {
-	fn selector(&self) -> Option<&str> {
+	pub(crate) fn selector(&self) -> Option<&str> {
 		match self {
 			Self::Fill { selector, .. }
 			| Self::Click { selector }
 			| Self::Hover { selector }
 			| Self::WaitFor { selector } => Some(selector),
+			Self::Checkpoint { selector, .. } => selector.as_deref(),
 			Self::Press { .. } => None,
 		}
 	}
@@ -342,6 +350,7 @@ impl std::fmt::Display for Step {
 			Self::Hover { selector } => write!(f, "hover {selector}"),
 			Self::Press { key } => write!(f, "press {key}"),
 			Self::WaitFor { selector } => write!(f, "wait-for {selector}"),
+			Self::Checkpoint { name, .. } => write!(f, "checkpoint {name:?}"),
 		}
 	}
 }
@@ -822,13 +831,29 @@ impl Page {
 	}
 
 	/// Does the steps of a scenario, waiting for the page after each one.
-	pub(crate) fn run(&self, steps: &[Step]) -> Result<()> {
+	pub(crate) fn run(
+		&self,
+		steps: &[Step],
+		mut checkpoint: impl FnMut(usize, &str, Option<&str>) -> Result<()>,
+	) -> Result<()> {
 		for (i, step) in steps.iter().enumerate() {
-			self
-				.step(step)
-				.and_then(|()| self.settle())
-				.and_then(|()| self.location())
-				.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
+			let result = if let Step::Checkpoint { name, selector } = step {
+				let visible = selector.as_deref().map_or(Ok(()), |selector| {
+					self
+						.wait_visible(selector, true)
+						.map_err(|e| Error::Browser(format!("{selector:?}: {e}")))
+				});
+				visible
+					.and_then(|()| self.settle())
+					.and_then(|()| self.location())
+					.and_then(|_| checkpoint(i, name, selector.as_deref()))
+			} else {
+				self
+					.step(step)
+					.and_then(|()| self.settle())
+					.and_then(|()| self.location().map(|_| ()))
+			};
+			result.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
 		}
 
 		Ok(())
@@ -850,6 +875,7 @@ impl Page {
 
 		match step {
 			Step::WaitFor { .. } | Step::Press { .. } => Ok(()),
+			Step::Checkpoint { .. } => unreachable!("handled in run"),
 			Step::Click { .. } => {
 				let element = self.element(selector)?;
 				self.keep_hover(&element)?;
@@ -1022,8 +1048,8 @@ impl Page {
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
 		let shot = self
-			.content_size()
-			.and_then(|(w, h)| self.capture(Some((w, h))));
+			.document_clip()
+			.and_then(|clip| self.capture(Some(clip)));
 
 		if expanded {
 			let restored = self.eval(RESTORE_SCROLLERS_JS);
@@ -1035,6 +1061,116 @@ impl Page {
 		}
 
 		shot
+	}
+
+	fn document_clip(&self) -> Result<Viewport> {
+		let (width, height) = self.content_size()?;
+		Ok(Viewport {
+			x: 0.0,
+			y: 0.0,
+			width,
+			height,
+			scale: 1.0,
+		})
+	}
+
+	/// Finds the element's border box in document coordinates.
+	fn element_clip(&self, selector: &str) -> Result<Viewport> {
+		let bounds = self.eval_string(&format!(
+			"(() => {{ const r = {}?.getBoundingClientRect(); if (!r) return ''; \
+			 const x = Math.max(0, r.left + scrollX), y = Math.max(0, r.top + scrollY); \
+			 return [x, y, r.right + scrollX - x, r.bottom + scrollY - y].join(' '); }})()",
+			find(selector)
+		))?;
+		let coords: Vec<f64> = bounds
+			.split_whitespace()
+			.filter_map(|n| n.parse().ok())
+			.collect();
+		match coords.as_slice() {
+			&[x, y, width, height] if width > 0.0 && height > 0.0 => Ok(Viewport {
+				x,
+				y,
+				width,
+				height,
+				scale: 1.0,
+			}),
+			_ => Err(Error::Browser(format!(
+				"{selector:?} has no area to capture"
+			))),
+		}
+	}
+
+	/// Captures the current layout without injecting styles or expanding scrollers.
+	pub(crate) fn checkpoint_screenshot(
+		&self,
+		ignore: &[String],
+		full_page: bool,
+		selector: Option<&str>,
+	) -> Result<Vec<u8>> {
+		self.eval("document.fonts?.ready")?;
+		let clip = match selector {
+			Some(selector) => Some(self.element_clip(selector)?),
+			None if full_page => Some(self.document_clip()?),
+			None => None,
+		};
+		if ignore.is_empty() {
+			return self.capture(clip);
+		}
+
+		// Read the regions before capturing so masking never changes the page.
+		let metrics = self.tab.call_method(GetLayoutMetrics(None)).map_err(err)?;
+		let viewport = metrics.css_visual_viewport;
+		let (x, y, width, height) = clip.as_ref().map_or(
+			(
+				viewport.page_x,
+				viewport.page_y,
+				viewport.client_width,
+				viewport.client_height,
+			),
+			|clip| (clip.x, clip.y, clip.width, clip.height),
+		);
+		let rectangles = self.eval_string(&format!(
+			"Array.from(document.querySelectorAll({:?}), el => {{ \
+			 const r = el.getBoundingClientRect(); \
+			 return [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY].join(' '); \
+			 }}).join('\\n')",
+			ignore.join(", ")
+		))?;
+		let png = self.capture(clip)?;
+		if rectangles.is_empty() {
+			return Ok(png);
+		}
+
+		let mut image = image::load_from_memory(&png).map_err(err)?.to_rgba8();
+		let (w, h) = image.dimensions();
+		let sx = f64::from(w) / width;
+		let sy = f64::from(h) / height;
+		for rect in rectangles.lines() {
+			let coords: Vec<f64> = rect
+				.split_whitespace()
+				.filter_map(|n| n.parse().ok())
+				.collect();
+			let &[left, top, right, bottom] = coords.as_slice() else {
+				continue;
+			};
+			if left >= right || top >= bottom {
+				continue;
+			}
+			let x0 = ((left - x) * sx).floor().clamp(0.0, f64::from(w)) as u32;
+			let y0 = ((top - y) * sy).floor().clamp(0.0, f64::from(h)) as u32;
+			let x1 = ((right - x) * sx).ceil().clamp(0.0, f64::from(w)) as u32;
+			let y1 = ((bottom - y) * sy).ceil().clamp(0.0, f64::from(h)) as u32;
+			for y in y0..y1 {
+				for x in x0..x1 {
+					image.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+				}
+			}
+		}
+		let mut masked = Cursor::new(Vec::new());
+		image
+			.write_to(&mut masked, image::ImageFormat::Png)
+			.map_err(err)?;
+		Ok(masked.into_inner())
 	}
 
 	/// PNG screenshot of what is on the screen of `device`, where the page is
@@ -1243,22 +1379,17 @@ impl Page {
 		Ok((width, height))
 	}
 
-	/// The page from its top, in `size`, or what is on the screen.
-	fn capture(&self, size: Option<(f64, f64)>) -> Result<Vec<u8>> {
+	/// A rectangle of the page, or what is on the screen.
+	fn capture(&self, clip: Option<Viewport>) -> Result<Vec<u8>> {
+		let capture_beyond_viewport = clip.is_some();
 		let data = self
 			.tab
 			.call_method(CaptureScreenshot {
 				format: Some(CaptureScreenshotFormatOption::Png),
 				quality: None,
-				clip: size.map(|(width, height)| Viewport {
-					x: 0.0,
-					y: 0.0,
-					width,
-					height,
-					scale: 1.0,
-				}),
+				clip,
 				from_surface: Some(true),
-				capture_beyond_viewport: Some(size.is_some()),
+				capture_beyond_viewport: Some(capture_beyond_viewport),
 				optimize_for_speed: None,
 			})
 			.map_err(err)?
@@ -1274,7 +1405,7 @@ impl Page {
 	/// Stops animations and waits for the fonts, for a screenshot. `css` is
 	/// added to the page too.
 	pub(crate) fn stabilize(&self, css: &str) -> Result<()> {
-		let js = format!(
+		self.eval(&format!(
 			"(async () => {{ \
                const s = document.createElement('style'); \
                s.textContent = {css:?}; \
@@ -1282,9 +1413,7 @@ impl Page {
                if (document.fonts) await document.fonts.ready; \
              }})()",
 			css = format!("{STABILIZE_CSS} {css}")
-		);
-
-		self.eval(&js)
+		))
 	}
 }
 

@@ -5,6 +5,8 @@
 //! nonces, hashes in file names, the server's address) is replaced by a
 //! placeholder such as `[hash]`.
 
+use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -115,9 +117,49 @@ pub struct Scenario {
 	/// The page it starts at.
 	pub url: String,
 	pub steps: Vec<Step>,
-	/// Whether the screenshots are of the whole page, or only of what is on the
-	/// screen after the steps. A window that covers the screen is always whole.
+	/// Whether screenshots without a selector show the whole page or the
+	/// viewport. At the end of the scenario, an overflowing dialog that covers
+	/// the viewport is captured whole even in viewport mode.
 	pub full_page: bool,
+}
+
+struct SnapshotOutput {
+	dir: PathBuf,
+	text: String,
+	shots: Vec<(Device, crate::Result<Vec<u8>>)>,
+}
+
+impl SnapshotOutput {
+	fn new(dir: PathBuf, text: String) -> Self {
+		Self {
+			dir,
+			text,
+			shots: Vec::new(),
+		}
+	}
+
+	fn remove_reverted(&self, mode: UpdateMode) {
+		if crate::html::is_saved(&self.dir, &self.text) {
+			let was_pending = crate::html::is_pending(&self.dir);
+			let _ = crate::html::check_text(&self.dir, &self.text, mode);
+			crate::page::remove_stale(&self.dir, was_pending, mode);
+		}
+	}
+}
+
+pub(crate) fn validate_checkpoints(steps: &[Step]) -> Result<(), String> {
+	let mut folders = HashSet::new();
+	for (i, step) in steps.iter().enumerate() {
+		if let Step::Checkpoint { name, .. } = step
+			&& (name.trim().is_empty() || !folders.insert(folder_name(name)))
+		{
+			return Err(format!(
+				"step {}: every checkpoint needs a name of its own: {name:?}",
+				i + 1
+			));
+		}
+	}
+	Ok(())
 }
 
 impl UrlChecker {
@@ -199,9 +241,9 @@ impl UrlChecker {
 		}
 	}
 
-	/// Checks the page a scenario ends at, as [`UrlChecker::check`] does, in
-	/// [`scenario_snapshot_dir`]. Fails if a step cannot be done. For each device
-	/// the scenario starts over, without the cookies of the last time.
+	/// Checks the page at each checkpoint and at the end, as [`UrlChecker::check`]
+	/// does, in [`scenario_snapshot_dir`]. Fails if a step cannot be done. For
+	/// each device the scenario starts over, without the cookies of the last time.
 	pub fn check_scenario(
 		&self,
 		scenario: &Scenario,
@@ -209,6 +251,9 @@ impl UrlChecker {
 		devices: &[Device],
 		mode: UpdateMode,
 	) -> PageCheck {
+		if let Err(msg) = validate_checkpoints(&scenario.steps) {
+			return UrlCheck::failed(format!("scenario {:?}: {msg}", scenario.name)).page;
+		}
 		let dir = scenario_snapshot_dir(&scenario.name, snapshots);
 
 		match parse(&scenario.url) {
@@ -234,36 +279,63 @@ impl UrlChecker {
 		devices: &[Device],
 		mode: UpdateMode,
 	) -> UrlCheck {
-		let mut check = PageCheck {
-			text: Ok(()),
-			screenshots: Vec::new(),
-			browser_error: None,
+		let browser = match self.browser() {
+			Ok(browser) => browser,
+			Err(msg) => return UrlCheck::failed(msg),
+		};
+
+		let mut checkpoints = BTreeMap::<usize, SnapshotOutput>::new();
+		let mut run = |device| {
+			self.open(
+				&browser,
+				url,
+				steps,
+				device,
+				|page, index, name, selector| {
+					if device == Device::Desktop {
+						let (text, _) = snapshot(url, &page.rendered()?, &self.selectors);
+						let dir = dir.join("checkpoints").join(folder_name(name));
+						checkpoints.insert(index, SnapshotOutput::new(dir, text));
+					}
+					let output = checkpoints.get_mut(&index).expect("desktop runs first");
+					if devices.contains(&device) && self.should_capture(output, mode) {
+						let png = page
+							.checkpoint_screenshot(&self.ignore, full_page, selector)
+							.map_err(|e| crate::Error::Browser(format!("checkpoint {name:?}: {e}")));
+						output.shots.push((device, png));
+					}
+					Ok(())
+				},
+			)
 		};
 
 		// The text is always the desktop page, whatever the screenshots are of.
-		let opened = self.browser().and_then(|browser| {
-			let page = self.open(&browser, url, steps, Device::Desktop)?;
+		let opened = run(Device::Desktop).and_then(|page| {
 			let rendered = page
 				.rendered()
 				.map_err(|e| format!("html-snap: could not read {url}: {e}"))?;
 
-			Ok((browser, page, rendered))
+			Ok((page, rendered))
 		});
-		let (browser, desktop, rendered) = match opened {
+		let (desktop, rendered) = match opened {
 			Ok(opened) => opened,
-			Err(msg) => return UrlCheck::failed(msg),
+			Err(msg) => {
+				for checkpoint in checkpoints.values() {
+					checkpoint.remove_reverted(mode);
+				}
+				return UrlCheck::failed(msg);
+			}
 		};
 
 		let (text, links) = snapshot(url, &rendered, &self.selectors);
 		// Nothing is saved until every device is done: a step that cannot be done
 		// in one, such as a button hidden on mobile, is a failure. Each
 		// screenshot is taken as soon as its page is ready.
-		let capture =
-			self.always_capture || mode == UpdateMode::Always || !crate::html::is_saved(dir, &text);
-		let mut shots = Vec::new();
+		let mut output = SnapshotOutput::new(dir.to_path_buf(), text);
+		let capture = self.should_capture(&output, mode);
 
 		if capture && devices.contains(&Device::Desktop) {
-			shots.push((
+			output.shots.push((
 				Device::Desktop,
 				self.screenshot(&desktop, Device::Desktop, full_page),
 			));
@@ -275,7 +347,7 @@ impl UrlChecker {
 			if steps.is_empty() {
 				if capture {
 					let page = browser.open_url(url, device, &self.world);
-					shots.push((
+					output.shots.push((
 						device,
 						page.and_then(|page| self.screenshot(&page, device, full_page)),
 					));
@@ -284,15 +356,15 @@ impl UrlChecker {
 				continue;
 			}
 
-			match self.open(&browser, url, steps, device) {
-				Ok(page) if capture => shots.push((device, self.screenshot(&page, device, full_page))),
+			match run(device) {
+				Ok(page) if capture => output
+					.shots
+					.push((device, self.screenshot(&page, device, full_page))),
 				Ok(_) => {}
 				Err(msg) => {
 					// The desktop text matches again: what was pending is stale.
-					if crate::html::is_saved(dir, &text) {
-						let was_pending = crate::html::is_pending(dir);
-						let _ = crate::html::check_text(dir, &text, mode);
-						crate::page::remove_stale(dir, was_pending, mode);
+					for checkpoint in checkpoints.values().chain([&output]) {
+						checkpoint.remove_reverted(mode);
 					}
 
 					return UrlCheck::failed(format!("{msg} (on {})", device.name()));
@@ -300,15 +372,45 @@ impl UrlChecker {
 			}
 		}
 
-		let was_pending = crate::html::is_pending(dir);
-		check.text = crate::html::check_text(dir, &text, mode);
+		let mut check = PageCheck {
+			text: Ok(()),
+			screenshots: Vec::new(),
+			browser_error: None,
+		};
+		let mut errors = Vec::new();
+		for output in checkpoints.into_values().chain([output]) {
+			self.compare_snapshot(output, mode, &mut errors, &mut check.screenshots);
+		}
+		if !errors.is_empty() {
+			check.text = Err(errors.join("\n\n"));
+		}
+		UrlCheck { page: check, links }
+	}
 
-		if check.text.is_ok() && mode != UpdateMode::Always {
-			crate::page::remove_stale(dir, was_pending, mode);
+	fn should_capture(&self, output: &SnapshotOutput, mode: UpdateMode) -> bool {
+		self.always_capture
+			|| mode == UpdateMode::Always
+			|| !crate::html::is_saved(&output.dir, &output.text)
+	}
 
-			if !self.always_capture {
-				return UrlCheck { page: check, links };
+	fn compare_snapshot(
+		&self,
+		output: SnapshotOutput,
+		mode: UpdateMode,
+		errors: &mut Vec<String>,
+		screenshots: &mut Vec<(Device, Screenshot)>,
+	) {
+		let SnapshotOutput { dir, text, shots } = output;
+		let was_pending = crate::html::is_pending(&dir);
+		match crate::html::check_text(&dir, &text, mode) {
+			Err(msg) => errors.push(msg),
+			Ok(()) if mode != UpdateMode::Always => {
+				crate::page::remove_stale(&dir, was_pending, mode);
+				if !self.always_capture {
+					return;
+				}
 			}
+			Ok(()) => {}
 		}
 
 		for (device, png) in shots {
@@ -321,10 +423,8 @@ impl UrlChecker {
 				)
 			});
 
-			check.screenshots.push((device, screenshot));
+			screenshots.push((device, screenshot));
 		}
-
-		UrlCheck { page: check, links }
 	}
 
 	/// Opens the page at `url` and does `steps` in it.
@@ -334,31 +434,37 @@ impl UrlChecker {
 		url: &Url,
 		steps: &[Step],
 		device: Device,
+		mut checkpoint: impl FnMut(&Page, usize, &str, Option<&str>) -> crate::Result<()>,
 	) -> Result<Page, String> {
 		let page = browser
 			.open_url(url, device, &self.world)
 			.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
 		page
-			.run(steps)
+			.run(steps, |i, name, selector| {
+				checkpoint(&page, i, name, selector)
+			})
 			.map_err(|e| format!("html-snap: {url}: {e}"))?;
 
 		Ok(page)
 	}
 
 	fn screenshot(&self, page: &Page, device: Device, full_page: bool) -> crate::Result<Vec<u8>> {
-		// One rule each: an invalid one would drop the others.
-		let hide: String = self
-			.ignore
-			.iter()
-			.map(|s| format!("{s} {{ visibility: hidden !important; }} "))
-			.collect();
-		page.stabilize(&hide)?;
+		page.stabilize(&self.screenshot_css())?;
 
 		if full_page {
 			page.full_screenshot()
 		} else {
 			page.screen_screenshot(device)
 		}
+	}
+
+	fn screenshot_css(&self) -> String {
+		// One rule each: an invalid one would drop the others.
+		self
+			.ignore
+			.iter()
+			.map(|s| format!("{s} {{ visibility: hidden !important; }} "))
+			.collect()
 	}
 }
 
