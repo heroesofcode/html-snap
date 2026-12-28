@@ -108,7 +108,7 @@ fn answer(mut stream: &TcpStream, root: &Path) -> std::io::Result<()> {
 
 /// The types the browser does not find out by itself. Without a charset, the one
 /// in the page is used.
-fn mime(file: &Path) -> Option<&'static str> {
+pub(super) fn mime(file: &Path) -> Option<&'static str> {
 	let ext = file.extension()?.to_str()?.to_ascii_lowercase();
 
 	Some(match ext.as_str() {

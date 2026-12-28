@@ -1,6 +1,7 @@
 //! `html-snap.toml`, at the project root: the site to check, if the pages are
 //! served at a URL, and the scenarios.
 
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -12,6 +13,9 @@ use serde::Deserialize;
 use toml::Value;
 use toml::value::Datetime;
 use toml::value::Offset;
+
+use super::fixtures;
+use super::fixtures::FixtureConfig;
 
 const FILE: &str = "html-snap.toml";
 
@@ -35,6 +39,9 @@ pub struct Config {
 	pub(crate) offline: bool,
 	#[serde(rename = "scenario")]
 	pub(crate) scenarios: Vec<Scenario>,
+	#[serde(rename = "session")]
+	pub(super) sessions: BTreeMap<String, SessionConfig>,
+	pub(super) fixtures: Vec<FixtureConfig>,
 }
 
 /// A `[[scenario]]`: a page to check after some steps.
@@ -48,6 +55,16 @@ pub(crate) struct Scenario {
 	/// Whether the screenshots are of the whole page or only of the screen.
 	#[serde(default = "yes")]
 	pub(crate) full_page: bool,
+	pub(super) session: Option<String>,
+	#[serde(default)]
+	pub(super) fixtures: Vec<FixtureConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub(super) struct SessionConfig {
+	pub(super) page: String,
+	pub(super) steps: Vec<StepConfig>,
 }
 
 fn yes() -> bool {
@@ -114,53 +131,63 @@ impl StepConfig {
 
 impl Scenario {
 	pub(crate) fn steps(&self) -> Result<Vec<Step>> {
-		let steps = self
-			.steps
+		steps(&self.steps, &format!("scenario {:?}", self.name))
+	}
+}
+
+impl SessionConfig {
+	pub(super) fn steps(&self, name: &str) -> Result<Vec<Step>> {
+		let steps = steps(&self.steps, &format!("session {name:?}"))?;
+		if steps
 			.iter()
-			.enumerate()
-			.map(|(i, config)| {
-				let step = config.step().with_context(|| {
-					format!(
-						"step {} of scenario {:?} must be one of: {STEPS}",
-						i + 1,
-						self.name
-					)
-				})?;
-
-				if let Some(selector) = step.selector() {
-					let example = match selector.trim() {
-						"" => Some("\"#submit\""),
-						"@" => Some("\"@submit\""),
-						"text=" => Some("\"text=Send\""),
-						"label=" => Some("\"label=Email\""),
-						_ => None,
-					};
-
-					if let Some(example) = example {
-						bail!(
-							"step {} of scenario {:?}: write what to find, such as {example}",
-							i + 1,
-							self.name
-						);
-					}
-				}
-
-				if config.press.as_deref() == Some("") {
-					bail!(
-						"step {} of scenario {:?}: write the key to press, such as \"Enter\"",
-						i + 1,
-						self.name
-					);
-				}
-
-				Ok(step)
-			})
-			.collect::<Result<Vec<_>>>()?;
-		crate::url::validate_checkpoints(&steps)
-			.map_err(anyhow::Error::msg)
-			.with_context(|| format!("scenario {:?}", self.name))?;
+			.any(|step| matches!(step, Step::Checkpoint { .. }))
+		{
+			bail!("session {name:?} cannot contain checkpoints");
+		}
 		Ok(steps)
 	}
+}
+
+fn steps(configs: &[StepConfig], description: &str) -> Result<Vec<Step>> {
+	let steps = configs
+		.iter()
+		.enumerate()
+		.map(|(i, config)| {
+			let step = config
+				.step()
+				.with_context(|| format!("step {} of {description} must be one of: {STEPS}", i + 1,))?;
+
+			if let Some(selector) = step.selector() {
+				let example = match selector.trim() {
+					"" => Some("\"#submit\""),
+					"@" => Some("\"@submit\""),
+					"text=" => Some("\"text=Send\""),
+					"label=" => Some("\"label=Email\""),
+					_ => None,
+				};
+
+				if let Some(example) = example {
+					bail!(
+						"step {} of {description}: write what to find, such as {example}",
+						i + 1,
+					);
+				}
+			}
+
+			if config.press.as_deref() == Some("") {
+				bail!(
+					"step {} of {description}: write the key to press, such as \"Enter\"",
+					i + 1,
+				);
+			}
+
+			Ok(step)
+		})
+		.collect::<Result<Vec<_>>>()?;
+	crate::url::validate_checkpoints(&steps)
+		.map_err(anyhow::Error::msg)
+		.with_context(|| description.to_owned())?;
+	Ok(steps)
 }
 
 impl Config {
@@ -195,6 +222,14 @@ impl Config {
 	fn parse(text: &str) -> Result<Self> {
 		let config: Self = toml::from_str(text)?;
 		config.date()?;
+		fixtures::validate(&config.fixtures)?;
+
+		for (name, setup) in &config.sessions {
+			if name.trim().is_empty() || !setup.page.starts_with('/') {
+				bail!("session {name:?} needs a name and a page starting with /");
+			}
+			setup.steps(name)?;
+		}
 
 		for path in config.pages.iter().chain(&config.skip) {
 			if !path.starts_with('/') {
@@ -206,6 +241,16 @@ impl Config {
 
 		for scenario in &config.scenarios {
 			scenario.steps()?;
+			fixtures::validate(&scenario.fixtures)
+				.with_context(|| format!("scenario {:?}", scenario.name))?;
+			if let Some(session) = &scenario.session
+				&& !config.sessions.contains_key(session)
+			{
+				bail!(
+					"scenario {:?} refers to unknown session {session:?}",
+					scenario.name
+				);
+			}
 
 			if scenario.name.is_empty() || !names.insert(&scenario.name) {
 				anyhow::bail!(
@@ -392,6 +437,24 @@ mod tests {
 			"pages = ['a']",
 			"skip = ['http://x/a']",
 			"url = 1",
+		] {
+			assert!(Config::parse(text).is_err(), "{text}");
+		}
+	}
+
+	#[test]
+	fn rejects_invalid_sessions_and_fixtures() {
+		for text in [
+			"[[scenario]]\nname = 'a'\npage = '/'\nsession = 'missing'\nsteps = []",
+			"[session.member]\npage = '/'\nsteps = [{ checkpoint = 'setup' }]",
+			"fixtures = [{ path = 'orders', file = 'orders.json' }]",
+			"fixtures = [{ path = '/orders#today', file = 'orders.json' }]",
+			"fixtures = [{ path = '/orders', file = '../orders.json' }]",
+			"fixtures = [{ path = '/orders', status = 204, file = 'orders.json' }]",
+			"fixtures = [{ path = '/orders', status = 700 }]",
+			"fixtures = [{ path = '/orders', method = 'get' }]",
+			"fixtures = [{ path = '/orders' }, { path = '/orders' }]",
+			"fixtures = [{ path = '/orders', headers = { 'X-Test' = \"one\\r\\nBad: two\" } }]",
 		] {
 			assert!(Config::parse(text).is_err(), "{text}");
 		}

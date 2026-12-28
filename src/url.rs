@@ -11,6 +11,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use scraper::Html;
 use scraper::Node;
@@ -27,7 +28,9 @@ use crate::UpdateMode;
 use crate::browser::Browser;
 use crate::browser::Page;
 use crate::browser::Rendered;
+use crate::browser::SessionState;
 use crate::browser::World;
+use crate::project::fixtures::Fixture;
 use crate::settings::VisualSettings;
 
 /// Folder of the URL snapshots, so they never mix with those of HTML files.
@@ -123,6 +126,62 @@ pub struct Scenario {
 	pub full_page: bool,
 }
 
+pub(crate) struct Session {
+	name: String,
+	url: Url,
+	steps: Vec<Step>,
+	desktop: OnceLock<Result<SessionState, String>>,
+	mobile: OnceLock<Result<SessionState, String>>,
+}
+
+impl Session {
+	pub(crate) fn new(name: String, url: Url, steps: Vec<Step>) -> Self {
+		Self {
+			name,
+			url,
+			steps,
+			desktop: OnceLock::new(),
+			mobile: OnceLock::new(),
+		}
+	}
+
+	fn state(
+		&self,
+		browser: &Browser,
+		device: Device,
+		world: &World,
+	) -> Result<&SessionState, String> {
+		let slot = match device {
+			Device::Desktop => &self.desktop,
+			Device::Mobile => &self.mobile,
+		};
+		slot
+			.get_or_init(|| {
+				let setup = || {
+					let page = browser.open_url(&self.url, device, world)?;
+					page.run(&self.steps, |_, _, _| Ok(()))?;
+					page.session_state(browser, &self.url)
+				};
+				setup().map_err(|e| {
+					format!(
+						"html-snap: session {:?} ({}): {e}",
+						self.name,
+						device.name()
+					)
+				})
+			})
+			.as_ref()
+			.map_err(Clone::clone)
+	}
+}
+
+struct ScenarioRun<'a> {
+	steps: &'a [Step],
+	full_page: bool,
+	session: Option<&'a Session>,
+	fixtures: Arc<[Fixture]>,
+}
+
 struct SnapshotOutput {
 	dir: PathBuf,
 	text: String,
@@ -196,6 +255,11 @@ impl UrlChecker {
 		self
 	}
 
+	pub(crate) fn fixtures(mut self, fixtures: Vec<Fixture>) -> Self {
+		self.world.fixtures = fixtures.into();
+		self
+	}
+
 	/// Takes screenshots even when the text snapshot matches.
 	pub fn always_capture_screenshots(mut self) -> Self {
 		self.always_capture = true;
@@ -235,7 +299,13 @@ impl UrlChecker {
 			Ok(parsed) => {
 				let dir = snapshots.join(subdir(&parsed));
 
-				self.check_steps(&parsed, &[], true, &dir, devices, mode)
+				let run = ScenarioRun {
+					steps: &[],
+					full_page: true,
+					session: None,
+					fixtures: Arc::default(),
+				};
+				self.check_steps(&parsed, run, &dir, devices, mode)
 			}
 			Err(msg) => UrlCheck::failed(msg),
 		}
@@ -251,6 +321,18 @@ impl UrlChecker {
 		devices: &[Device],
 		mode: UpdateMode,
 	) -> PageCheck {
+		self.check_configured_scenario(scenario, snapshots, devices, mode, None, Arc::default())
+	}
+
+	pub(crate) fn check_configured_scenario(
+		&self,
+		scenario: &Scenario,
+		snapshots: &Path,
+		devices: &[Device],
+		mode: UpdateMode,
+		session: Option<&Session>,
+		fixtures: Arc<[Fixture]>,
+	) -> PageCheck {
 		if let Err(msg) = validate_checkpoints(&scenario.steps) {
 			return UrlCheck::failed(format!("scenario {:?}: {msg}", scenario.name)).page;
 		}
@@ -259,8 +341,12 @@ impl UrlChecker {
 		match parse(&scenario.url) {
 			Ok(url) => self.check_steps(
 				&url,
-				&scenario.steps,
-				scenario.full_page,
+				ScenarioRun {
+					steps: &scenario.steps,
+					full_page: scenario.full_page,
+					session,
+					fixtures,
+				},
 				&dir,
 				devices,
 				mode,
@@ -273,12 +359,17 @@ impl UrlChecker {
 	fn check_steps(
 		&self,
 		url: &Url,
-		steps: &[Step],
-		full_page: bool,
+		run: ScenarioRun<'_>,
 		dir: &Path,
 		devices: &[Device],
 		mode: UpdateMode,
 	) -> UrlCheck {
+		let ScenarioRun {
+			steps,
+			full_page,
+			session,
+			fixtures,
+		} = run;
 		let browser = match self.browser() {
 			Ok(browser) => browser,
 			Err(msg) => return UrlCheck::failed(msg),
@@ -286,12 +377,14 @@ impl UrlChecker {
 
 		let mut checkpoints = BTreeMap::<usize, SnapshotOutput>::new();
 		let mut run = |device| {
-			self.open(
-				&browser,
-				url,
-				steps,
-				device,
-				|page, index, name, selector| {
+			let state = session
+				.map(|session| session.state(&browser, device, &self.world))
+				.transpose()?;
+			let page = browser
+				.open_configured(url, device, &self.world, Arc::clone(&fixtures), state)
+				.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
+			page
+				.run(steps, |index, name, selector| {
 					if device == Device::Desktop {
 						let (text, _) = snapshot(url, &page.rendered()?, &self.selectors);
 						let dir = dir.join("checkpoints").join(folder_name(name));
@@ -305,8 +398,9 @@ impl UrlChecker {
 						output.shots.push((device, png));
 					}
 					Ok(())
-				},
-			)
+				})
+				.map_err(|e| format!("html-snap: {url}: {e}"))?;
+			Ok::<_, String>(page)
 		};
 
 		// The text is always the desktop page, whatever the screenshots are of.
@@ -344,9 +438,9 @@ impl UrlChecker {
 		drop(desktop);
 
 		for &device in devices.iter().filter(|&&d| d != Device::Desktop) {
-			if steps.is_empty() {
+			if steps.is_empty() && session.is_none() {
 				if capture {
-					let page = browser.open_url(url, device, &self.world);
+					let page = run(device).map_err(crate::Error::Browser);
 					output.shots.push((
 						device,
 						page.and_then(|page| self.screenshot(&page, device, full_page)),
@@ -425,27 +519,6 @@ impl UrlChecker {
 
 			screenshots.push((device, screenshot));
 		}
-	}
-
-	/// Opens the page at `url` and does `steps` in it.
-	fn open(
-		&self,
-		browser: &Browser,
-		url: &Url,
-		steps: &[Step],
-		device: Device,
-		mut checkpoint: impl FnMut(&Page, usize, &str, Option<&str>) -> crate::Result<()>,
-	) -> Result<Page, String> {
-		let page = browser
-			.open_url(url, device, &self.world)
-			.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
-		page
-			.run(steps, |i, name, selector| {
-				checkpoint(&page, i, name, selector)
-			})
-			.map_err(|e| format!("html-snap: {url}: {e}"))?;
-
-		Ok(page)
 	}
 
 	fn screenshot(&self, page: &Page, device: Device, full_page: bool) -> crate::Result<Vec<u8>> {
