@@ -18,7 +18,6 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use html_snap::Device;
 use html_snap::PageCheck;
-use html_snap::Scenario;
 use html_snap::Screenshot;
 use html_snap::UpdateMode;
 use html_snap::UrlChecker;
@@ -29,6 +28,7 @@ use html_snap::review::find_pending;
 use self::crawl::Crawl;
 use self::crawl::Pages;
 use html_snap::project::Config;
+use html_snap::project::ConfiguredScenario;
 use html_snap::project::checker;
 use html_snap::project::file_scenarios;
 use html_snap::project::site_scenarios;
@@ -178,7 +178,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 					tally.finish()
 				} else {
 					test_site(
-						checker(&config, ignore)?,
+						checker(&cli.root, &config, ignore)?,
 						&cli.root.join(snapshots),
 						Pages::new(&[], None)?,
 						&scenarios,
@@ -187,8 +187,8 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 					)
 				}
 			} else {
-				let scenarios = site_scenarios(url, *crawl, scenario, &config)?;
-				let checker = checker(&config, ignore)?;
+				let scenarios = site_scenarios(&cli.root, url, *crawl, scenario, &config)?;
+				let checker = checker(&cli.root, &config, ignore)?;
 				let pages = if scenario.is_empty() {
 					site_pages(url, *crawl, *max_pages, config)?
 				} else {
@@ -349,7 +349,7 @@ fn test_site(
 	checker: UrlChecker,
 	snapshots: &Path,
 	mut pages: Pages,
-	scenarios: &[Scenario],
+	scenarios: &[ConfiguredScenario],
 	options: &TestOptions<'_>,
 	mut tally: Tally,
 ) -> bool {
@@ -367,9 +367,9 @@ fn test_site(
 	}
 
 	for scenario in scenarios {
-		let check = checker.check_scenario(scenario, snapshots, options.devices, options.mode);
+		let check = scenario.check(&checker, snapshots, options.devices, options.mode);
 		tally.add(report(
-			&format!("scenario {}", scenario.name),
+			&format!("scenario {}", scenario.name()),
 			&check,
 			options.visual,
 		));

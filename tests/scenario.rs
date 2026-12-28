@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU8;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 /// A form answered by the server, and one drawn by JavaScript the way React
@@ -137,6 +138,216 @@ fn run_with_update(root: &Path, args: &[&str], update: &str) -> (bool, String) {
 		out.status.success(),
 		String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
 	)
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn reuses_login_state_and_serves_scenario_fixtures() {
+	let setups = Arc::new(AtomicUsize::new(0));
+	let login_pages = Arc::clone(&setups);
+	let live_api = Arc::new(AtomicUsize::new(0));
+	let live_calls = Arc::clone(&live_api);
+	let site = server::serve_request(move |path, headers| {
+		let has_cookie = headers.iter().any(|line| {
+			line.split_once(':').is_some_and(|(name, value)| {
+				name.eq_ignore_ascii_case("cookie")
+					&& value
+						.split(';')
+						.any(|cookie| cookie.trim() == "test-login=yes")
+			})
+		});
+		if path == "/api/login" {
+			return (
+				("200 OK", "text/plain", "Logged in".into()),
+				"Set-Cookie: test-login=yes; Path=/; HttpOnly\r\n",
+			);
+		}
+		let answer = match path {
+			"/login" => {
+				login_pages.fetch_add(1, Ordering::Relaxed);
+				(
+					"200 OK",
+					"text/html",
+					r#"
+					<button id="sign-in">Sign in</button><p id="status"></p>
+					<script>
+						document.querySelector('#sign-in').onclick = async () => {
+							const response = await fetch('/api/login', {method: 'POST'});
+							if (!response.ok) return;
+							const sessionFixture = await fetch('/api/session-ready', {method: 'POST'});
+							if (sessionFixture.status !== 204) return;
+							if (!(await fetch('/api/check-login')).ok) return;
+							localStorage.setItem('role', 'member');
+							sessionStorage.setItem('workspace', 'demo');
+							document.querySelector('#status').textContent = 'Signed in';
+						};
+					</script>
+				"#
+					.into(),
+				)
+			}
+			"/account" => (
+				"200 OK",
+				"text/html",
+				format!(
+					r#"
+					<p id="cookie">{}</p><p id="storage"></p><p id="result"></p>
+					<button id="clear">Clear storage</button>
+					<script>
+						const result = document.querySelector('#result');
+						document.querySelector('#storage').textContent =
+							(localStorage.getItem('role') || 'anonymous') + '/' + (sessionStorage.getItem('workspace') || 'none');
+						document.querySelector('#clear').onclick = () => {{ localStorage.clear(); sessionStorage.clear(); }};
+						Promise.all([fetch('/api/orders?view=recent'), fetch('/api/orders?view=other')]).then(async ([mock, live]) => {{
+							result.textContent = mock.status + ' ' + (await mock.json()).message + ' ' + await live.text();
+						}});
+					</script>
+				"#,
+					if has_cookie { "Authenticated" } else { "Guest" }
+				),
+			),
+			"/api/orders?view=other" => ("200 OK", "text/plain", "live-fallback".into()),
+			"/api/check-login" if has_cookie => ("200 OK", "text/plain", "yes".into()),
+			"/api/check-login" => ("401 Unauthorized", "text/plain", "no".into()),
+			"/favicon.ico" => ("404 Not Found", "text/plain", "".into()),
+			_ => {
+				live_calls.fetch_add(1, Ordering::Relaxed);
+				("404 Not Found", "text/html", "Unexpected request".into())
+			}
+		};
+		(answer, "")
+	});
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::create_dir(root.join("fixtures")).unwrap();
+	std::fs::write(root.join("fixtures/orders.json"), r#"{"message":"empty"}"#).unwrap();
+	std::fs::write(
+		root.join("fixtures/error.json"),
+		r#"{"message":"unavailable"}"#,
+	)
+	.unwrap();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		format!(
+			r##"
+		url = "{site}"
+		offline = true
+		fixtures = [
+			{{ path = "/api/session-ready", method = "POST", status = 204 }},
+			{{ path = "/api/orders?view=recent", file = "fixtures/orders.json" }},
+		]
+
+		[session.member]
+		page = "/login"
+		steps = [{{ click = "#sign-in" }}, {{ wait-for = "text=Signed in" }}]
+
+		[[scenario]]
+		name = "orders"
+		page = "/account"
+		session = "member"
+		steps = [{{ wait-for = "text=200 empty live-fallback" }}, {{ click = "#clear" }}]
+
+		[[scenario]]
+		name = "unavailable"
+		page = "/account"
+		session = "member"
+		fixtures = [{{ path = "/api/orders?view=recent", file = "fixtures/error.json", status = 503 }}]
+		steps = [{{ wait-for = "text=503 unavailable live-fallback" }}]
+
+		[[scenario]]
+		name = "guest"
+		page = "/account"
+		steps = [{{ wait-for = "text=200 empty live-fallback" }}]
+	"##
+		),
+	)
+	.unwrap();
+
+	let (ok, text) = run(
+		root,
+		&[
+			"--accept",
+			"--scenario",
+			"orders",
+			"--scenario",
+			"unavailable",
+			"--scenario",
+			"guest",
+		],
+	);
+	assert!(ok && text.contains("3 passed, 0 failed"), "{text}");
+	assert_eq!(setups.load(Ordering::Relaxed), 2, "one setup per device");
+	assert_eq!(
+		live_api.load(Ordering::Relaxed),
+		0,
+		"fixtures must intercept requests before the server"
+	);
+	let read = |name| {
+		std::fs::read_to_string(
+			html_snap::scenario_snapshot_dir(name, &root.join("tests/snapshots")).join("page.snap"),
+		)
+		.unwrap()
+	};
+	for (name, result) in [
+		("orders", "200 empty live-fallback"),
+		("unavailable", "503 unavailable live-fallback"),
+	] {
+		let snap = read(name);
+		assert!(
+			snap.contains(">Authenticated</p>")
+				&& snap.contains(">member/demo</p>")
+				&& snap.contains(result),
+			"{snap}"
+		);
+	}
+	let guest = read("guest");
+	assert!(
+		guest.contains(">Guest</p>") && guest.contains(">anonymous/none</p>"),
+		"{guest}"
+	);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
+	let requests = Arc::new(AtomicUsize::new(0));
+	let received = Arc::clone(&requests);
+	let api = server::serve(move |_| {
+		received.fetch_add(1, Ordering::Relaxed);
+		("500 Server Error", "text/plain", "live API".into())
+	});
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(root.join("body.txt"), "fixture response").unwrap();
+	std::fs::write(
+		root.join("index.html"),
+		format!(
+			r#"
+		<p id="result"></p>
+		<script>
+			fetch('{api}/orders').then(response => response.text()).then(text => {{
+				document.querySelector('#result').textContent = text;
+			}});
+		</script>
+	"#
+		),
+	)
+	.unwrap();
+	std::fs::write(root.join("html-snap.toml"), format!(r##"
+		[[scenario]]
+		name = "offline-api"
+		page = "/index.html"
+		fixtures = [
+			{{ path = "{api}/orders", file = "body.txt", headers = {{ "Access-Control-Allow-Origin" = "*" }} }},
+		]
+		steps = [{{ wait-for = "text=fixture response" }}]
+	"##)).unwrap();
+	let (ok, text) = run(
+		root,
+		&["--accept", "--scenario", "offline-api", "-d", "desktop"],
+	);
+	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+	assert_eq!(requests.load(Ordering::Relaxed), 0);
 }
 
 #[test]

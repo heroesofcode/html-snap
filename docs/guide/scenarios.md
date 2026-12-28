@@ -65,7 +65,68 @@ fn scenarios() {
 - Elements are found with CSS selectors, or [by their `data-testid`, text or label](#names-for-the-elements). The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
 - After each step, html-snap waits until the page has no request in progress and stops changing. `wait-for` is for what comes later than that, and to be sure that the right screen is checked.
 - What was typed in a field is in the screenshots, but not in the text snapshot.
-- A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.
+- A scenario starts with no cookies by default and runs once per device. If a step cannot be done on mobile, the scenario fails. Use `-d desktop` to leave mobile out. Forms are sent to the running app, so use a test database.
+
+## Reuse a login session
+
+Define login steps once in a named `[session.<name>]` table. Scenarios that set `session` start with the resulting browser state.
+
+```toml
+url = "http://localhost:8000"
+
+[session.member]
+page = "/login/"
+steps = [
+  { fill = "label=Email", with = "member@example.test" },
+  { fill = "label=Password", with = "test-password" },
+  { click = "text=Sign in" },
+  { wait-for = "@account-menu" },
+]
+
+[[scenario]]
+name = "account"
+page = "/account/"
+session = "member"
+steps = []
+
+[[scenario]]
+name = "orders"
+page = "/orders/"
+session = "member"
+steps = []
+```
+
+The setup runs on first use for each device. Each scenario gets its own copy of the site's cookies, including HttpOnly cookies, and its `localStorage` and `sessionStorage`. The state stays in memory for the current invocation. Running one scenario by name also runs its setup when needed.
+
+Setups use the same steps as scenarios, except checkpoints, and must end on the scenario's origin. Browser state is isolated per scenario. Changes to the app's database or a logout that revokes server-side credentials can still affect other scenarios. Use test accounts for setup.
+
+## Serve API fixtures
+
+Use `fixtures` to answer browser requests from files in the project. A top-level list applies to rendered URLs, session setups and scenarios. A scenario can override a response for its own run.
+
+```toml
+url = "http://localhost:8000"
+fixtures = [{ path = "/api/orders?view=recent", file = "tests/fixtures/orders.json" }]
+
+[[scenario]]
+name = "orders-unavailable"
+page = "/orders/"
+fixtures = [
+  { path = "/api/orders?view=recent", file = "tests/fixtures/orders-error.json", status = 503 },
+]
+steps = [{ wait-for = "text=Orders unavailable" }]
+```
+
+| Field | Behavior |
+|---|---|
+| `path` | A path on the tested site or an absolute HTTP(S) URL. The path and query string must match exactly |
+| `method` | The HTTP method. Defaults to `GET` |
+| `file` | The response body, relative to the project root. Omit it for an empty response |
+| `status` | The HTTP status. Defaults to `200` |
+| `content-type` | The response media type. Defaults to the type inferred from the filename |
+| `headers` | Additional response headers, such as `{ "Access-Control-Allow-Origin" = "*" }` |
+
+The browser sends unmatched requests as usual. Normal cross-origin rules apply, and [`offline`](#the-same-every-day) still blocks requests to other origins. Fixtures intercept requests made by the browser. Requests made by the app's server use its own API configuration.
 
 ## Checkpoints
 

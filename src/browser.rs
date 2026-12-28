@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -30,12 +32,16 @@ use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
 use headless_chrome::protocol::cdp::Page::GetLayoutMetrics;
 use headless_chrome::protocol::cdp::Page::Viewport;
 use headless_chrome::protocol::cdp::Runtime;
+use headless_chrome::protocol::cdp::Storage;
 use headless_chrome::protocol::cdp::types::Event;
+use headless_chrome::protocol::cdp::types::Method;
+use serde::Serialize;
 use url::Url;
 
 use crate::Error;
 use crate::Result;
 use crate::finder::Search;
+use crate::project::fixtures::Fixture;
 
 const CHROME_HINT: &str = "Set CHROME to the binary of a Chromium-based browser to use it.";
 
@@ -278,12 +284,44 @@ const POLICY_JS: &str = "(policy => { \
     if (!html) root.remove(); })";
 
 /// What a page served at a URL sees of the world.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct World {
 	/// The time it always is, in milliseconds since 1970, in UTC.
 	pub(crate) date: Option<i64>,
 	/// Whether only the site of the page can be reached.
 	pub(crate) offline: bool,
+	pub(crate) fixtures: Arc<[Fixture]>,
+}
+
+/// The browser state copied from a session setup into isolated scenario tabs.
+pub(crate) struct SessionState {
+	cookies: Vec<Network::CookieParam>,
+	storage: String,
+}
+
+// The generated Storage cookie methods in headless_chrome 1.0.22 declare
+// a single cookie where Chrome uses arrays.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GetContextCookies {
+	browser_context_id: String,
+}
+
+impl Method for GetContextCookies {
+	const NAME: &'static str = "Storage.getCookies";
+	type ReturnObject = Network::GetCookiesReturnObject;
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetContextCookies<'a> {
+	browser_context_id: &'a str,
+	cookies: &'a [Network::CookieParam],
+}
+
+impl Method for SetContextCookies<'_> {
+	const NAME: &'static str = "Storage.setCookies";
+	type ReturnObject = Storage::SetCookiesReturnObject;
 }
 
 /// Something done in a page before its snapshot. `selector` is a CSS selector;
@@ -447,9 +485,35 @@ fn err(e: impl std::fmt::Display) -> Error {
 	Error::Browser(e.to_string())
 }
 
+/// A same-origin document for seeding web storage before the app runs.
+fn session_document(request_id: Fetch::RequestId) -> Fetch::FulfillRequest {
+	Fetch::FulfillRequest {
+		request_id,
+		response_code: 200,
+		response_headers: Some(
+			[
+				("Content-Type", "text/html"),
+				("Cache-Control", "no-store"),
+				("Referrer-Policy", "no-referrer"),
+			]
+			.map(|(name, value)| Fetch::HeaderEntry {
+				name: name.into(),
+				value: value.into(),
+			})
+			.into(),
+		),
+		binary_response_headers: None,
+		body: Some(
+			base64::prelude::BASE64_STANDARD.encode("<!doctype html><link rel=icon href=data:,>"),
+		),
+		response_phrase: None,
+	}
+}
+
 /// A headless Chrome instance. Launch once and reuse across pages.
 pub(crate) struct Browser {
 	inner: headless_chrome::Browser,
+	cookie_transport: Mutex<Option<Arc<Transport>>>,
 }
 
 impl Browser {
@@ -505,7 +569,26 @@ impl Browser {
 			.map_err(|e| e.to_string())?;
 		let inner = headless_chrome::Browser::new(options).map_err(|e| e.to_string())?;
 
-		Ok(Self { inner })
+		Ok(Self {
+			inner,
+			cookie_transport: Mutex::default(),
+		})
+	}
+
+	/// Storage operations with an explicit context use the browser endpoint.
+	fn cookie_transport(&self) -> Result<Arc<Transport>> {
+		let mut transport = self
+			.cookie_transport
+			.lock()
+			.unwrap_or_else(|e| e.into_inner());
+		if let Some(transport) = transport.as_ref() {
+			return Ok(Arc::clone(transport));
+		}
+		let ws = Url::parse(&self.inner.get_ws_url()).map_err(err)?;
+		let connection =
+			Arc::new(Transport::new(ws, None, Duration::from_secs(600), None).map_err(err)?);
+		*transport = Some(Arc::clone(&connection));
+		Ok(connection)
 	}
 
 	/// Opens `url` emulating `device` (viewport, pixel density, user agent, touch).
@@ -525,6 +608,17 @@ impl Browser {
 	/// no cookies or storage with the other pages, so their order is irrelevant.
 	/// What it leaves in memory is only freed when the browser closes.
 	pub(crate) fn open_url(&self, url: &Url, device: Device, world: &World) -> Result<Page> {
+		self.open_configured(url, device, world, Arc::default(), None)
+	}
+
+	pub(crate) fn open_configured(
+		&self,
+		url: &Url,
+		device: Device,
+		world: &World,
+		fixtures: Arc<[Fixture]>,
+		state: Option<&SessionState>,
+	) -> Result<Page> {
 		let context = self.inner.new_context().map_err(err)?;
 		let page = Page {
 			tab: context.new_tab().map_err(err)?,
@@ -532,7 +626,26 @@ impl Browser {
 			hovering: Mutex::default(),
 		};
 		page.emulate(device)?;
-		page.enter(world, url)?;
+		let bootstrap = state.filter(|state| state.storage != "[[],[]]").map(|_| {
+			url
+				.join("/.html-snap-session")
+				.expect("an HTTP origin can join a path")
+		});
+		page.enter(world, url, fixtures, bootstrap.clone())?;
+		if let Some(state) = state {
+			if !state.cookies.is_empty() {
+				self
+					.cookie_transport()?
+					.call_method_on_browser(SetContextCookies {
+						browser_context_id: context.get_id(),
+						cookies: &state.cookies,
+					})
+					.map_err(|_| err("could not restore session cookies"))?;
+			}
+			if let Some(bootstrap) = bootstrap.as_ref() {
+				page.restore_web_storage(&state.storage, bootstrap)?;
+			}
+		}
 		page.load_rendered(url.as_str())?;
 		page.location()?;
 
@@ -574,7 +687,13 @@ impl Page {
 	}
 
 	/// Applies `world` to the page, before it opens `url`.
-	fn enter(&self, world: &World, url: &Url) -> Result<()> {
+	fn enter(
+		&self,
+		world: &World,
+		url: &Url,
+		fixtures: Arc<[Fixture]>,
+		bootstrap: Option<Url>,
+	) -> Result<()> {
 		let tab = &self.tab;
 		let run_first = |source: String| {
 			tab
@@ -597,10 +716,26 @@ impl Page {
 			run_first(format!("{}({date})", FIXED_DATE_JS.trim_end()))?;
 		}
 
-		if world.offline {
-			let site = url.origin();
+		let offline = world.offline;
+		if offline {
 			run_first(format!("{POLICY_JS}({OFFLINE_POLICY:?})"))?;
+		}
 
+		let has_fixtures = !world.fixtures.is_empty() || !fixtures.is_empty();
+		if has_fixtures {
+			tab
+				.call_method(Network::SetBypassServiceWorker { bypass: true })
+				.map_err(err)?;
+			tab
+				.call_method(Network::SetCacheDisabled {
+					cache_disabled: true,
+				})
+				.map_err(err)?;
+		}
+		if offline || has_fixtures || bootstrap.is_some() {
+			let site = url.origin();
+			let global = Arc::clone(&world.fixtures);
+			let bootstrapped = AtomicBool::new(false);
 			tab
 				.enable_request_interception(Arc::new(
 					move |transport: Arc<Transport>, session, event: RequestPausedEvent| {
@@ -645,14 +780,30 @@ impl Page {
 							};
 						}
 
-						let allowed = Url::parse(&params.request.url)
-							.is_ok_and(|url| !matches!(url.scheme(), "http" | "https") || url.origin() == site);
-
-						if allowed {
-							RequestPausedDecision::Continue(None)
-						} else {
-							fail(params.request_id)
+						let Ok(url) = Url::parse(&params.request.url) else {
+							return if offline {
+								fail(params.request_id)
+							} else {
+								RequestPausedDecision::Continue(None)
+							};
+						};
+						if offline && matches!(url.scheme(), "http" | "https") && url.origin() != site {
+							return fail(params.request_id);
 						}
+						if bootstrap.as_ref() == Some(&url)
+							&& params.resource_Type == Network::ResourceType::Document
+							&& !bootstrapped.swap(true, Ordering::Relaxed)
+						{
+							return RequestPausedDecision::Fulfill(session_document(params.request_id));
+						}
+						if let Some(fixture) = fixtures
+							.iter()
+							.chain(global.iter())
+							.find(|fixture| fixture.matches(&params.request.method, &url, &site))
+						{
+							return RequestPausedDecision::Fulfill(fixture.response(params.request_id));
+						}
+						RequestPausedDecision::Continue(None)
 					},
 				))
 				.map_err(err)?;
@@ -663,20 +814,98 @@ impl Page {
 				request_stage: Some(stage),
 			};
 			// The scripts of workers are of one of these types.
-			let patterns = [
-				pattern(Fetch::RequestStage::Request, None),
-				pattern(
+			let mut patterns = vec![pattern(Fetch::RequestStage::Request, None)];
+			if offline {
+				patterns.push(pattern(
 					Fetch::RequestStage::Response,
 					Some(Network::ResourceType::Script),
-				),
-				pattern(
+				));
+				patterns.push(pattern(
 					Fetch::RequestStage::Response,
 					Some(Network::ResourceType::Other),
-				),
-			];
+				));
+			}
 			tab.enable_fetch(Some(&patterns), None).map_err(err)?;
 		}
 
+		Ok(())
+	}
+
+	pub(crate) fn session_state(&self, browser: &Browser, site: &Url) -> Result<SessionState> {
+		let final_url = Url::parse(&self.location()?).map_err(err)?;
+		if final_url.origin() != site.origin() {
+			return Err(err("session setup must finish on the scenario site"));
+		}
+		let host = site.host_str().unwrap_or_default();
+		let browser_context_id = self
+			.tab
+			.get_browser_context_id()
+			.map_err(err)?
+			.ok_or_else(|| err("could not identify the session browser context"))?;
+		let cookies = browser
+			.cookie_transport()?
+			.call_method_on_browser(GetContextCookies { browser_context_id })
+			.map_err(|_| err("could not read session cookies"))?
+			.cookies
+			.into_iter()
+			.filter_map(|cookie| {
+				let domain = cookie.domain.strip_prefix('.');
+				let belongs = domain.map_or(cookie.domain == host, |domain| {
+					host == domain
+						|| host
+							.strip_suffix(domain)
+							.is_some_and(|prefix| prefix.ends_with('.'))
+				});
+				let domain_cookie = domain.is_some();
+				(belongs && !cookie.partition_key_opaque.unwrap_or(false)).then(|| Network::CookieParam {
+					name: cookie.name,
+					value: cookie.value,
+					url: Some(site.origin().ascii_serialization()),
+					domain: domain_cookie.then_some(cookie.domain),
+					path: Some(cookie.path),
+					secure: Some(cookie.secure),
+					http_only: Some(cookie.http_only),
+					same_site: cookie.same_site,
+					expires: (!cookie.session).then_some(cookie.expires),
+					priority: Some(cookie.priority),
+					same_party: Some(cookie.same_party),
+					source_scheme: Some(cookie.source_scheme),
+					source_port: Some(cookie.source_port),
+					partition_key: cookie.partition_key,
+				})
+			})
+			.collect();
+		let storage = self
+			.eval_string(
+				"JSON.stringify([localStorage, sessionStorage].map(storage => \
+			 Array.from({length: storage.length}, (_, i) => { \
+			   const key = storage.key(i); return [key, storage.getItem(key)]; \
+			 })))",
+			)
+			.map_err(|_| err("could not read session web storage"))?;
+		Ok(SessionState { cookies, storage })
+	}
+
+	fn restore_web_storage(&self, storage: &str, bootstrap: &Url) -> Result<()> {
+		self.tab.set_default_timeout(LOAD_TIMEOUT);
+		self.tab.navigate_to(bootstrap.as_str()).map_err(err)?;
+		self.tab.wait_until_navigated().map_err(err)?;
+		let restored = self
+			.eval_string(&format!(
+				"(() => {{ \
+				   if (location.href !== {:?}) return ''; \
+				   const [local, session] = {}; \
+				   for (const [key, value] of local) localStorage.setItem(key, value); \
+				   for (const [key, value] of session) sessionStorage.setItem(key, value); \
+				   return 'ok'; \
+				 }})()",
+				bootstrap.as_str(),
+				storage
+			))
+			.map_err(|_| err("could not restore session web storage"))?;
+		if restored != "ok" {
+			return Err(err("could not open the session storage document"));
+		}
 		Ok(())
 	}
 
