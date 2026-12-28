@@ -120,6 +120,7 @@ impl Pages {
 				Some(url) => (url, true),
 				None => (self.new.pop_front()?, false),
 			};
+
 			let mut route = route(&url).map(|route| self.routes.entry(route).or_default());
 
 			if let Some(route) = route.as_mut().filter(|r| !saved && r.checked >= PER_ROUTE) {
@@ -159,6 +160,7 @@ impl Pages {
 			let Some(url) = page_link(page, link) else {
 				continue;
 			};
+
 			let Ok(dir) = folder(url.as_str()) else {
 				continue;
 			};
@@ -250,6 +252,7 @@ fn matches(skip: &str, url: &Url) -> bool {
 			.map(str::to_string)
 			.collect()
 	};
+
 	let skip = parts(skip);
 	let page = parts(&match hash_route(url) {
 		Some((path, _)) => format!("{}#{path}", url.path()),
@@ -287,6 +290,7 @@ fn route(url: &Url) -> Option<String> {
 			part.to_string()
 		}
 	};
+
 	let mut out: Vec<_> = url
 		.path()
 		.split('/')
@@ -471,6 +475,7 @@ mod tests {
 			"/old" => urls(&["/p/9"]),
 			_ => Vec::new(),
 		};
+
 		let checked = |max_pages| {
 			let mut pages = Pages::new(&urls(&["/"]), crawl(&[], max_pages)).unwrap();
 			let mut checked = Vec::new();

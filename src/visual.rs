@@ -336,6 +336,7 @@ mod tests {
 			max_diff_ratio: 0.01,
 			..VisualSettings::default()
 		};
+
 		assert!(d.passes(&lenient));
 	}
 
@@ -348,6 +349,7 @@ mod tests {
 			max_diff_ratio: 1.0,
 			..VisualSettings::default()
 		};
+
 		assert!(!d.passes(&anything));
 		// Canvas covers both images; the extra column is out of bounds.
 		assert_eq!(d.diff_image.dimensions(), (3, 2));

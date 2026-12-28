@@ -154,6 +154,7 @@ impl Session {
 			Device::Desktop => &self.desktop,
 			Device::Mobile => &self.mobile,
 		};
+
 		slot
 			.get_or_init(|| {
 				let setup = || {
@@ -161,6 +162,7 @@ impl Session {
 					page.run(&self.steps, |_, _, _| Ok(()))?;
 					page.session_state(browser, &self.url)
 				};
+
 				setup().map_err(|e| {
 					format!(
 						"html-snap: session {:?} ({}): {e}",
@@ -210,6 +212,7 @@ impl SnapshotOutput {
 
 pub(crate) fn validate_checkpoints(steps: &[Step]) -> Result<(), String> {
 	let mut folders = HashSet::new();
+
 	for (i, step) in steps.iter().enumerate() {
 		if let Step::Checkpoint { name, .. } = step
 			&& (name.trim().is_empty() || !folders.insert(folder_name(name)))
@@ -220,6 +223,7 @@ pub(crate) fn validate_checkpoints(steps: &[Step]) -> Result<(), String> {
 			));
 		}
 	}
+
 	Ok(())
 }
 
@@ -307,6 +311,7 @@ impl UrlChecker {
 					session: None,
 					fixtures: Arc::default(),
 				};
+
 				self.check_steps(&parsed, run, &dir, devices, mode)
 			}
 			Err(msg) => UrlCheck::failed(msg),
@@ -338,6 +343,7 @@ impl UrlChecker {
 		if let Err(msg) = validate_checkpoints(&scenario.steps) {
 			return UrlCheck::failed(format!("scenario {:?}: {msg}", scenario.name)).page;
 		}
+
 		let dir = scenario_snapshot_dir(&scenario.name, snapshots);
 
 		match parse(&scenario.url) {
@@ -395,13 +401,16 @@ impl UrlChecker {
 							SnapshotOutput::new(dir, Some(name.to_string()), text),
 						);
 					}
+
 					let output = checkpoints.get_mut(&index).expect("desktop runs first");
+
 					if devices.contains(&device) && self.should_capture(output, mode) {
 						let png = page
 							.checkpoint_screenshot(&self.ignore, full_page, selector)
 							.map_err(|e| crate::Error::Browser(format!("checkpoint {name:?}: {e}")));
 						output.shots.push((device, png));
 					}
+
 					Ok(())
 				})
 				.map_err(|e| format!("html-snap: {url}: {e}"))?;
@@ -416,12 +425,14 @@ impl UrlChecker {
 
 			Ok((page, rendered))
 		});
+
 		let (desktop, rendered) = match opened {
 			Ok(opened) => opened,
 			Err(msg) => {
 				for checkpoint in checkpoints.values() {
 					checkpoint.remove_reverted(mode);
 				}
+
 				return UrlCheck::failed(msg);
 			}
 		};
@@ -477,13 +488,17 @@ impl UrlChecker {
 			browser_error: None,
 			changes: Vec::new(),
 		};
+
 		let mut errors = Vec::new();
+
 		for output in checkpoints.into_values().chain([output]) {
 			self.compare_snapshot(output, mode, &mut errors, &mut check);
 		}
+
 		if !errors.is_empty() {
 			check.text = Err(errors.join("\n\n"));
 		}
+
 		UrlCheck { page: check, links }
 	}
 
@@ -508,6 +523,7 @@ impl UrlChecker {
 		} = output;
 		let mut error = None;
 		let was_pending = crate::html::is_pending(&dir);
+
 		match crate::html::check_text(&dir, &text, mode) {
 			Err(msg) => {
 				errors.push(msg.clone());
@@ -515,6 +531,7 @@ impl UrlChecker {
 			}
 			Ok(()) if mode != UpdateMode::Always => {
 				crate::page::remove_stale(&dir, was_pending, mode);
+
 				if !self.always_capture {
 					return;
 				}
@@ -669,6 +686,7 @@ fn snapshot(requested: &Url, page: &Rendered, ignore: &[Selector]) -> (String, V
 		} else {
 			url.to_string()
 		};
+
 		out.push_str(&format!("redirected: {to}\n"));
 	}
 
@@ -689,6 +707,7 @@ fn links(doc: &Html, page_url: &str) -> Vec<String> {
 	let Ok(mut base) = Url::parse(page_url) else {
 		return Vec::new();
 	};
+
 	let select = |selector| Selector::parse(selector).expect("valid");
 
 	if let Some(href) = doc
@@ -769,6 +788,7 @@ fn mask_element(el: &mut Element) {
 		"meta" => "content",
 		_ => "",
 	};
+
 	let csrf = el.attr("name").is_some_and(|n| CSRF_NAMES.contains(&n));
 
 	for (name, value) in el.attrs.iter_mut() {
@@ -835,6 +855,7 @@ fn mask_url(url: &str, out: &mut String) {
 		Some((path, query)) => (path, Some(query)),
 		None => (url, None),
 	};
+
 	let (dir, name) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
 	let asset = name
 		.rsplit_once('.')
@@ -939,6 +960,7 @@ mod tests {
 			url: url.to_string(),
 			status: 200,
 		};
+
 		let ignore: Vec<_> = ignore.iter().map(|s| Selector::parse(s).unwrap()).collect();
 
 		snapshot(&url, &page, &ignore).0
@@ -1108,6 +1130,7 @@ mod tests {
 				&[],
 			)
 		};
+
 		assert_eq!(page("one"), page("two"));
 		assert!(page("one").contains("kept"));
 	}
@@ -1117,6 +1140,7 @@ mod tests {
 		let page = |time: &str| {
 			format!("<p>a</p><time datetime={time}>at <b>{time}</b></time><img class=r src={time}>")
 		};
+
 		let ignore = ["time", "time b", ".r"];
 		let s = snap(&page("1"), &ignore);
 
@@ -1143,6 +1167,7 @@ mod tests {
 			url: "http://localhost:8000/login/?next=/admin/".to_string(),
 			status: 404,
 		};
+
 		let (s, _) = snapshot(&requested, &page, &[]);
 		assert!(
 			s.starts_with("---\nsource: /admin/\nredirected: /login/?next=/admin/\nstatus: 404\n---\n"),

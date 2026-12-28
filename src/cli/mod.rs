@@ -153,6 +153,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 					.transpose()?,
 				..Tally::default()
 			};
+
 			let mode = if *accept {
 				UpdateMode::Always
 			} else {
@@ -165,11 +166,13 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 				mode,
 				visual: *visual,
 			};
+
 			let config = if paths.is_empty() {
 				Config::read(&cli.root)?
 			} else {
 				Config::default()
 			};
+
 			let ok = if url.is_empty() && config.url.is_none() {
 				if *crawl || max_pages.is_some() {
 					anyhow::bail!(
@@ -247,6 +250,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 			true
 		}
 	};
+
 	Ok(if ok {
 		ExitCode::SUCCESS
 	} else {
@@ -269,6 +273,7 @@ impl Tally {
 			Kind::Page => name.to_string(),
 			Kind::Scenario => format!("scenario {name}"),
 		};
+
 		let passed = print_check(&label, check, visual);
 
 		if let Some(report) = &mut self.report {
