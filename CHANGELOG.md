@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented here.
 
+## [0.9.0](https://github.com/heroesofcode/html-snap/compare/v0.8.0...v0.9.0) - 2026-12-28
+
+### Dependency Updates
+
+- *(deps)* update Rust crate thiserror to v2.0.27 ([#67](https://github.com/heroesofcode/html-snap/pull/67))
+
+### Documentation
+
+- distinguish README badge colors ([#65](https://github.com/heroesofcode/html-snap/pull/65))
+
+### Features
+
+- add an HTML report of each run ([#70](https://github.com/heroesofcode/html-snap/pull/70))
+- add reusable scenario sessions and API fixtures ([#69](https://github.com/heroesofcode/html-snap/pull/69))
+- add named scenario checkpoints ([#68](https://github.com/heroesofcode/html-snap/pull/68))
+- add visual regression checks to the CLI ([#66](https://github.com/heroesofcode/html-snap/pull/66))
+
+### Styling
+
+- separate code blocks with blank lines ([#71](https://github.com/heroesofcode/html-snap/pull/71))
+
 ## [0.8.0](https://github.com/heroesofcode/html-snap/compare/v0.7.0...v0.8.0) - 2026-12-21
 
 html-snap 0.8.0 makes [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) easier to write and to keep: find elements by their `data-testid`, text or label instead of a CSS selector, move the mouse over a menu and press keys, and run the scenarios from `cargo test`. If you match on `Step` in Rust, there is one breaking change.
