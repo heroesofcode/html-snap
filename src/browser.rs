@@ -41,6 +41,7 @@ use url::Url;
 use crate::Error;
 use crate::Result;
 use crate::finder::Search;
+use crate::project::fixtures;
 use crate::project::fixtures::Fixture;
 
 const CHROME_HINT: &str = "Set CHROME to the binary of a Chromium-based browser to use it.";
@@ -268,6 +269,13 @@ const FIND_JS: &str = include_str!("find.js");
 /// Only lets a page, and its workers, connect to its own site. Requests are also
 /// stopped one by one, but WebSockets are not requests.
 const OFFLINE_POLICY: &str = "connect-src 'self' data: blob:";
+
+fn offline_header() -> Fetch::HeaderEntry {
+	Fetch::HeaderEntry {
+		name: "Content-Security-Policy".into(),
+		value: OFFLINE_POLICY.into(),
+	}
+}
 
 /// Applies a policy to a page before anything in it runs: a function of the
 /// policy. It stays after the `<meta>` is removed, and workers made from a blob
@@ -757,10 +765,7 @@ impl Page {
 							let Some(mut headers) = params.response_headers else {
 								return fail(params.request_id);
 							};
-							headers.push(Fetch::HeaderEntry {
-								name: "Content-Security-Policy".to_string(),
-								value: OFFLINE_POLICY.to_string(),
-							});
+							headers.push(offline_header());
 							let sent = transport.call_method_on_target(
 								session,
 								Fetch::ContinueResponse {
@@ -796,12 +801,21 @@ impl Page {
 						{
 							return RequestPausedDecision::Fulfill(session_document(params.request_id));
 						}
-						if let Some(fixture) = fixtures
-							.iter()
-							.chain(global.iter())
-							.find(|fixture| fixture.matches(&params.request.method, &url, &site))
-						{
-							return RequestPausedDecision::Fulfill(fixture.response(params.request_id));
+						if let Some(mut response) = fixtures::response(
+							fixtures.iter().chain(global.iter()),
+							&params.request,
+							params.request_id,
+							&url,
+							&site,
+						) {
+							// Fulfilled scripts never reach the response-stage interception.
+							if offline {
+								response
+									.response_headers
+									.get_or_insert_default()
+									.push(offline_header());
+							}
+							return RequestPausedDecision::Fulfill(response);
 						}
 						RequestPausedDecision::Continue(None)
 					},

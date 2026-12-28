@@ -9,6 +9,7 @@ use anyhow::Result;
 use anyhow::bail;
 use base64::Engine;
 use headless_chrome::protocol::cdp::Fetch;
+use headless_chrome::protocol::cdp::Network;
 use serde::Deserialize;
 use url::Origin;
 use url::Url;
@@ -52,7 +53,7 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-	pub(crate) fn matches(&self, method: &str, url: &Url, site: &Origin) -> bool {
+	fn matches(&self, method: &str, url: &Url, site: &Origin) -> bool {
 		self.method == method
 			&& match &self.target {
 				Target::Site { path, query } => {
@@ -62,7 +63,7 @@ impl Fixture {
 			}
 	}
 
-	pub(crate) fn response(&self, request_id: Fetch::RequestId) -> Fetch::FulfillRequest {
+	fn response(&self, request_id: Fetch::RequestId) -> Fetch::FulfillRequest {
 		Fetch::FulfillRequest {
 			request_id,
 			response_code: self.status.into(),
@@ -72,6 +73,67 @@ impl Fixture {
 			response_phrase: None,
 		}
 	}
+
+	fn preflight(&self, request_id: Fetch::RequestId) -> Fetch::FulfillRequest {
+		let mut headers: Vec<_> = self
+			.headers
+			.iter()
+			.filter(|header| {
+				header
+					.name
+					.to_ascii_lowercase()
+					.starts_with("access-control-")
+			})
+			.cloned()
+			.collect();
+		if !headers.iter().any(|header| {
+			header
+				.name
+				.eq_ignore_ascii_case("Access-Control-Allow-Methods")
+		}) {
+			headers.push(Fetch::HeaderEntry {
+				name: "Access-Control-Allow-Methods".into(),
+				value: self.method.clone(),
+			});
+		}
+		Fetch::FulfillRequest {
+			request_id,
+			response_code: 204,
+			response_headers: Some(headers),
+			binary_response_headers: None,
+			body: None,
+			response_phrase: None,
+		}
+	}
+}
+
+pub(crate) fn response<'a>(
+	mut fixtures: impl Iterator<Item = &'a Fixture> + Clone,
+	request: &Network::Request,
+	request_id: Fetch::RequestId,
+	url: &Url,
+	site: &Origin,
+) -> Option<Fetch::FulfillRequest> {
+	if let Some(fixture) = fixtures
+		.clone()
+		.find(|fixture| fixture.matches(&request.method, url, site))
+	{
+		return Some(fixture.response(request_id));
+	}
+	if request.method != "OPTIONS" {
+		return None;
+	}
+	let headers = request.headers.0.as_ref()?.as_object()?;
+	let header = |name: &str| {
+		headers
+			.iter()
+			.find(|(key, _)| key.eq_ignore_ascii_case(name))
+			.and_then(|(_, value)| value.as_str())
+	};
+	header("Origin")?;
+	let method = header("Access-Control-Request-Method")?;
+	let fixture = fixtures.find(|fixture| fixture.matches(method, url, site))?;
+	Some(fixture.preflight(request_id))
 }
 
 impl FixtureConfig {

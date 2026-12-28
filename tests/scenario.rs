@@ -325,9 +325,12 @@ fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
 			r#"
 		<p id="result"></p>
 		<script>
-			fetch('{api}/orders').then(response => response.text()).then(text => {{
-				document.querySelector('#result').textContent = text;
-			}});
+			const post = (headers) => fetch('{api}/orders', {{ method: 'POST', headers, body: '{{}}' }});
+			(async () => {{
+				const allowed = await post({{ 'Content-Type': 'application/json' }});
+				const denied = await post({{ 'X-Unlisted': 'yes' }}).then(() => 'allowed', () => 'blocked');
+				document.querySelector('#result').textContent = await allowed.text() + ' ' + denied;
+			}})();
 		</script>
 	"#
 		),
@@ -338,9 +341,9 @@ fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
 		name = "offline-api"
 		page = "/index.html"
 		fixtures = [
-			{{ path = "{api}/orders", file = "body.txt", headers = {{ "Access-Control-Allow-Origin" = "*" }} }},
+			{{ path = "{api}/orders", method = "POST", file = "body.txt", headers = {{ "Access-Control-Allow-Origin" = "*", "Access-Control-Allow-Headers" = "Content-Type" }} }},
 		]
-		steps = [{{ wait-for = "text=fixture response" }}]
+		steps = [{{ wait-for = "text=fixture response blocked" }}]
 	"##)).unwrap();
 	let (ok, text) = run(
 		root,
@@ -1009,7 +1012,8 @@ fn blocks_other_sites() {
 			 const worker = url => new Promise(done => new Worker(url).onmessage = e => done(e.data));\
 			 const blob = async url => URL.createObjectURL(await (await fetch(url)).blob());\
 			 (async () => out.textContent = [other, await get('{api}/b'), await socket('{ws}/c'),\
-			 await worker('worker.js'), await worker(await blob('worker.js')), await get('data.txt'), await get('data:,inline')].join(' '))()</script>"
+			 await worker('worker.js'), await worker(await blob('worker.js')), await worker('fixture-worker.js'),\
+			 await get('data.txt'), await get('data:,inline')].join(' '))()</script>"
 		),
 	)
 	.unwrap();
@@ -1017,7 +1021,8 @@ fn blocks_other_sites() {
 		std::fs::write(
 			root.join("html-snap.toml"),
 			format!(
-				"offline = {offline}\n[[scenario]]\nname = 'net'\npage = '/index.html'\nsteps = []\n"
+				"offline = {offline}\nfixtures = [{{ path = '/fixture-worker.js', file = 'worker.js', headers = {{ 'Content-Security-Policy' = 'connect-src *' }} }}]\n\
+				 [[scenario]]\nname = 'net'\npage = '/index.html'\nsteps = []\n"
 			),
 		)
 		.unwrap();
@@ -1031,7 +1036,9 @@ fn blocks_other_sites() {
 
 	let snap = check(true);
 	assert!(
-		snap.contains("blocked blocked blocked blocked blocked blocked blocked here inline"),
+		snap.contains(
+			"blocked blocked blocked blocked blocked blocked blocked blocked blocked here inline"
+		),
 		"{snap}"
 	);
 	assert_eq!(*asked.lock().unwrap(), [""; 0]);
