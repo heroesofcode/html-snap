@@ -2,6 +2,7 @@
 //! see what changed), and review pending snapshots.
 
 mod crawl;
+mod report;
 
 use std::io::BufRead;
 use std::io::Write;
@@ -27,6 +28,8 @@ use html_snap::review::find_pending;
 
 use self::crawl::Crawl;
 use self::crawl::Pages;
+use self::report::Kind;
+use self::report::Report;
 use html_snap::project::Config;
 use html_snap::project::ConfiguredScenario;
 use html_snap::project::checker;
@@ -94,6 +97,10 @@ enum Command {
 		/// Review the new and changed snapshots afterwards.
 		#[arg(long)]
 		review: bool,
+		/// Write an HTML report of the run to this file, relative to the root:
+		/// one file, with every text diff and image of what is new or changed.
+		#[arg(long, value_name = "FILE")]
+		report: Option<PathBuf>,
 		/// Devices to take screenshots on. Default: desktop and mobile.
 		#[arg(long, short, value_enum)]
 		device: Vec<DeviceArg>,
@@ -136,8 +143,16 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 			accept,
 			visual,
 			review,
+			report,
 			device,
 		} => {
+			let mut tally = Tally {
+				report: report
+					.as_ref()
+					.map(|path| Report::create(cli.root.join(path)))
+					.transpose()?,
+				..Tally::default()
+			};
 			let mode = if *accept {
 				UpdateMode::Always
 			} else {
@@ -168,14 +183,19 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 					anyhow::bail!("--ignore is for pages served at a URL and for scenarios");
 				}
 
-				let tally = if scenario.is_empty() {
-					test(&cli.root, paths, snapshots, &options, scenarios.is_empty())?
-				} else {
-					Tally::default()
-				};
+				if scenario.is_empty() {
+					test(
+						&cli.root,
+						paths,
+						snapshots,
+						&options,
+						scenarios.is_empty(),
+						&mut tally,
+					)?;
+				}
 
 				if scenarios.is_empty() {
-					tally.finish()
+					tally.finish(&[])?
 				} else {
 					test_site(
 						checker(&cli.root, &config, ignore)?,
@@ -184,7 +204,7 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 						&scenarios,
 						&options,
 						tally,
-					)
+					)?
 				}
 			} else {
 				let scenarios = site_scenarios(&cli.root, url, *crawl, scenario, &config)?;
@@ -201,8 +221,8 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 					pages,
 					&scenarios,
 					&options,
-					Tally::default(),
-				)
+					tally,
+				)?
 			};
 
 			if *review && !ok {
@@ -239,10 +259,22 @@ pub(crate) fn run(name: &'static str, args: Vec<String>) -> Result<ExitCode> {
 struct Tally {
 	passed: usize,
 	failed: usize,
+	report: Option<Report>,
 }
 
 impl Tally {
-	fn add(&mut self, passed: bool) {
+	/// Prints what was found for a page or a scenario, and counts it.
+	fn add(&mut self, kind: Kind, name: &str, check: &PageCheck, visual: bool) {
+		let label = match kind {
+			Kind::Page => name.to_string(),
+			Kind::Scenario => format!("scenario {name}"),
+		};
+		let passed = print_check(&label, check, visual);
+
+		if let Some(report) = &mut self.report {
+			report.add(kind, name, check, passed);
+		}
+
 		if passed {
 			self.passed += 1;
 		} else {
@@ -250,11 +282,21 @@ impl Tally {
 		}
 	}
 
-	/// Prints the total; returns whether every page passed.
-	fn finish(&self) -> bool {
+	/// Prints the total and `notes`, and writes the report; returns whether
+	/// every page passed.
+	fn finish(self, notes: &[String]) -> Result<bool> {
 		println!("\n{} passed, {} failed", self.passed, self.failed);
 
-		self.failed == 0
+		for note in notes {
+			println!("note: {note}");
+		}
+
+		if let Some(report) = &self.report {
+			report.write(notes)?;
+			println!("Report: {}", report.path().display());
+		}
+
+		Ok(self.failed == 0)
 	}
 }
 
@@ -271,7 +313,8 @@ fn test(
 	snapshots: &Path,
 	options: &TestOptions<'_>,
 	required: bool,
-) -> Result<Tally> {
+	tally: &mut Tally,
+) -> Result<()> {
 	let snapshots = root.join(snapshots);
 	let pages = find_pages(root, paths, &snapshots)?;
 
@@ -279,7 +322,6 @@ fn test(
 		anyhow::bail!("no .html files found");
 	}
 
-	let mut tally = Tally::default();
 	// Emptied when the browser cannot be started (none was found): the check
 	// goes on with the text snapshots.
 	let mut devices = options.devices;
@@ -298,10 +340,15 @@ fn test(
 			devices = &[];
 		}
 
-		tally.add(report(&page.display().to_string(), &check, options.visual));
+		tally.add(
+			Kind::Page,
+			&page.display().to_string(),
+			&check,
+			options.visual,
+		);
 	}
 
-	Ok(tally)
+	Ok(())
 }
 
 /// The pages to check of a site. `--url` alone is just those pages; with
@@ -352,7 +399,7 @@ fn test_site(
 	scenarios: &[ConfiguredScenario],
 	options: &TestOptions<'_>,
 	mut tally: Tally,
-) -> bool {
+) -> Result<bool> {
 	let checker = if options.visual {
 		checker.always_capture_screenshots()
 	} else {
@@ -363,29 +410,19 @@ fn test_site(
 		let check = checker.check(url.as_str(), snapshots, options.devices, options.mode);
 		pages.add_links(&url, &check.links, snapshots);
 
-		tally.add(report(url.as_str(), &check.page, options.visual));
+		tally.add(Kind::Page, url.as_str(), &check.page, options.visual);
 	}
 
 	for scenario in scenarios {
 		let check = scenario.check(&checker, snapshots, options.devices, options.mode);
-		tally.add(report(
-			&format!("scenario {}", scenario.name()),
-			&check,
-			options.visual,
-		));
+		tally.add(Kind::Scenario, scenario.name(), &check, options.visual);
 	}
 
-	let ok = tally.finish();
-
-	for note in pages.notes() {
-		println!("note: {note}");
-	}
-
-	ok
+	tally.finish(&pages.notes())
 }
 
 /// Prints what was found for a page; returns whether it passed.
-fn report(page: &str, check: &PageCheck, visual: bool) -> bool {
+fn print_check(page: &str, check: &PageCheck, visual: bool) -> bool {
 	let visual_failed = visual
 		&& (check.browser_error.is_some()
 			|| check
@@ -471,7 +508,7 @@ fn walk_html(root: &Path, dir: &Path, snapshots: &Path, out: &mut Vec<PathBuf>) 
 			if !SKIP_DIRS.contains(&name.as_ref()) && !name.starts_with('.') && path != snapshots {
 				walk_html(root, &path, snapshots, out)?;
 			}
-		} else if path.extension().is_some_and(|e| e == "html") {
+		} else if path.extension().is_some_and(|e| e == "html") && !report::is_report(&path) {
 			out.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
 		}
 	}

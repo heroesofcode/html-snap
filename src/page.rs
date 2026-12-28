@@ -157,6 +157,38 @@ pub struct PageCheck {
 	/// Set when the browser could not be started (none was found): no
 	/// screenshot was taken.
 	pub browser_error: Option<crate::Error>,
+	/// What is new or changed in each snapshot, for the HTML report. Not part
+	/// of the API: it may change in any version.
+	#[doc(hidden)]
+	pub changes: Vec<SnapshotChange>,
+}
+
+/// What is new or changed in the page, or in one checkpoint of a scenario.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct SnapshotChange {
+	/// `None` for the page itself, or the end of the scenario.
+	pub checkpoint: Option<String>,
+	/// The failure of the text snapshot, with its diff.
+	pub text: Option<String>,
+	pub screenshots: Vec<ScreenshotChange>,
+}
+
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ScreenshotChange {
+	pub device: Device,
+	pub message: String,
+	pub image: Option<ChangeImage>,
+}
+
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum ChangeImage {
+	/// The `.diff.png` of a changed screenshot.
+	Diff(PathBuf),
+	/// The PNG of a screenshot with nothing to compare it with.
+	New(Vec<u8>),
 }
 
 impl PageCheck {
@@ -187,20 +219,76 @@ pub enum Screenshot {
 	NotTaken(crate::Error),
 }
 
-impl Screenshot {
-	/// The outcome of taking a screenshot and comparing it with `compare`.
-	pub(crate) fn new(
-		png: crate::Result<Vec<u8>>,
+impl PageCheck {
+	/// Compares the screenshots taken of one snapshot with the ones in `dir`.
+	/// `text` is the failure of its text snapshot, if any.
+	pub(crate) fn add_snapshot(
+		&mut self,
+		dir: &Path,
+		checkpoint: Option<String>,
+		text: Option<String>,
+		shots: Vec<(Device, crate::Result<Vec<u8>>)>,
 		mode: UpdateMode,
-		compare: impl FnOnce(&[u8]) -> Result<(), String>,
-	) -> Self {
-		match png.map(|png| compare(&png)) {
-			Err(e) => Self::NotTaken(e),
-			Ok(Ok(())) => Self::Matched,
+	) {
+		let mut changes = Vec::new();
+
+		for (device, png) in shots {
+			let (screenshot, change) = compare_screenshot(dir, device, png, mode);
+			self.screenshots.push((device, screenshot));
+			changes.extend(change);
+		}
+
+		if text.is_some() || !changes.is_empty() {
+			self.changes.push(SnapshotChange {
+				checkpoint,
+				text,
+				screenshots: changes,
+			});
+		}
+	}
+}
+
+/// The outcome of taking a screenshot and comparing it with the one in `dir`.
+fn compare_screenshot(
+	dir: &Path,
+	device: Device,
+	png: crate::Result<Vec<u8>>,
+	mode: UpdateMode,
+) -> (Screenshot, Option<ScreenshotChange>) {
+	let change = |message, image| {
+		Some(ScreenshotChange {
+			device,
+			message,
+			image,
+		})
+	};
+	let png = match png {
+		Ok(png) => png,
+		Err(e) => {
+			let message = e.to_string();
+
+			return (Screenshot::NotTaken(e), change(message, None));
+		}
+	};
+	let base = dir.join(device.name());
+
+	match crate::visual::check(&base, &png, &VisualSettings::default(), mode) {
+		Ok(()) => (Screenshot::Matched, None),
+		Err(mismatch) => {
+			let image = match mismatch.diff_image {
+				Some(path) => ChangeImage::Diff(path),
+				None => ChangeImage::New(png),
+			};
+			let message = mismatch.message;
 			// With `Always` a changed screenshot is saved, so an error is a
 			// real one.
-			Ok(Err(msg)) if mode == UpdateMode::Always => Self::Failed(msg),
-			Ok(Err(msg)) => Self::Changed(msg),
+			let screenshot = if mode == UpdateMode::Always {
+				Screenshot::Failed(message.clone())
+			} else {
+				Screenshot::Changed(message.clone())
+			};
+
+			(screenshot, change(message, Some(image)))
 		}
 	}
 }
@@ -245,7 +333,9 @@ pub fn check_page_with_screenshots(
 		text: crate::check_html_snapshot(root, html_path, snapshots, mode),
 		screenshots: Vec::new(),
 		browser_error: None,
+		changes: Vec::new(),
 	};
+	let text = check.text.clone().err();
 
 	if check.text.is_ok() && mode != UpdateMode::Always {
 		remove_stale(&dir, text_was_pending, mode);
@@ -256,6 +346,8 @@ pub fn check_page_with_screenshots(
 	}
 
 	if devices.is_empty() {
+		check.add_snapshot(&dir, None, text, Vec::new(), mode);
+
 		return check;
 	}
 
@@ -263,6 +355,7 @@ pub fn check_page_with_screenshots(
 		Ok(browser) => browser,
 		Err(e) => {
 			check.browser_error = Some(e);
+			check.add_snapshot(&dir, None, text, Vec::new(), mode);
 
 			return check;
 		}
@@ -270,17 +363,17 @@ pub fn check_page_with_screenshots(
 
 	let file = root.join(html_path);
 
-	for &device in devices {
-		let png = file_url(&file)
-			.and_then(|url| browser.open_on(&url, device))
-			.and_then(|page| page.full_screenshot());
+	let shots = devices
+		.iter()
+		.map(|&device| {
+			let png = file_url(&file)
+				.and_then(|url| browser.open_on(&url, device))
+				.and_then(|page| page.full_screenshot());
 
-		let screenshot = Screenshot::new(png, mode, |png| {
-			check_page_screenshot(root, html_path, snapshots, device, png, mode)
-		});
-
-		check.screenshots.push((device, screenshot));
-	}
+			(device, png)
+		})
+		.collect();
+	check.add_snapshot(&dir, None, text, shots, mode);
 
 	check
 }
@@ -358,6 +451,7 @@ pub fn check_page_screenshot(
 	let base = crate::html::snapshot_dir(root, html_path, snapshots).join(device.name());
 
 	crate::visual::check(&base, png, &VisualSettings::default(), mode)
+		.map_err(|mismatch| mismatch.message)
 }
 
 fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {

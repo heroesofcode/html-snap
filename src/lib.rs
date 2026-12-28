@@ -43,6 +43,8 @@ pub use html::check_html_snapshot;
 pub use html::diff_text;
 pub use html::html_snapshot;
 pub use html::snapshot_dir;
+#[doc(hidden)]
+pub use page::ChangeImage;
 pub use page::PageCheck;
 pub use page::Screenshot;
 pub use page::assert_scenarios;

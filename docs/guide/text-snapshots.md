@@ -55,6 +55,7 @@ Line endings do not matter: a `page.snap` checked out with CRLF by Git for Windo
 | `--accept` | Save new and changed snapshots and pass |
 | `--visual` | Compare screenshots on every run and fail on pixel changes. Requires a Chromium-based browser |
 | `--review` | Review new and changed snapshots right after |
+| `--report <file>` | Write an [HTML report](/guide/review#html-report) of the run, with every diff and image |
 | `-d`, `--device <desktop\|mobile>` | Devices to take screenshots on. Default: both |
 | `--snapshots <dir>` | Where snapshots are stored. Default: `tests/snapshots` |
 | `--root <dir>` | Project root. Default: the current folder |

@@ -35,3 +35,17 @@ Changed region: x 473..806, y 387..438 (334x52 px)
 ```
 
 If the page got taller or shorter, each title shows its screenshot's size, and the part that exists in only one of them is orange in the difference.
+
+## HTML report
+
+To see everything that changed in one place, write a report of the run:
+
+```sh
+cargo html-snap test --report html-snap-report.html
+```
+
+It has the pages, then the scenarios. Each one shows its text diff and its images by device, and a scenario also by [checkpoint](/guide/scenarios#checkpoints). The images are inside the file, so you can send it to someone or [upload it on CI](/guide/ci).
+
+The path is relative to the root, and each run replaces the last report. An HTML file that is not a report is never overwritten, and reports are left out when html-snap looks for pages. Add the file to `.gitignore`.
+
+Without `--visual`, screenshots are only taken when the text changes, so a change of pixels alone is not in the report.
