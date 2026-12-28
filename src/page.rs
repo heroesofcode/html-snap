@@ -276,8 +276,10 @@ fn compare_screenshot(
 		Ok(()) => (Screenshot::Matched, None),
 		Err(mismatch) => {
 			let image = match mismatch.diff_image {
-				Some(path) => ChangeImage::Diff(path),
-				None => ChangeImage::New(png),
+				Some(path) => Some(ChangeImage::Diff(path)),
+				None if mismatch.is_new => Some(ChangeImage::New(png)),
+				// An error: the message says what went wrong.
+				None => None,
 			};
 			let message = mismatch.message;
 			// With `Always` a changed screenshot is saved, so an error is a
@@ -288,7 +290,7 @@ fn compare_screenshot(
 				Screenshot::Changed(message.clone())
 			};
 
-			(screenshot, change(message, Some(image)))
+			(screenshot, change(message, image))
 		}
 	}
 }
@@ -593,6 +595,32 @@ mod tests {
 
 		std::fs::write(root.join("index.html"), "<p>b</p>").unwrap();
 		assert!(!check(root, UpdateMode::No).passed());
+	}
+
+	#[test]
+	fn only_a_screenshot_with_no_baseline_is_new() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut png = std::io::Cursor::new(Vec::new());
+		image::RgbaImage::new(2, 2)
+			.write_to(&mut png, image::ImageFormat::Png)
+			.unwrap();
+		let compare = || {
+			let png = Ok(png.get_ref().clone());
+			let (_, change) = compare_screenshot(dir.path(), Device::Desktop, png, UpdateMode::No);
+
+			change.unwrap()
+		};
+
+		assert!(matches!(compare().image, Some(ChangeImage::New(_))));
+
+		touch(dir.path(), &["desktop.png"]);
+		let change = compare();
+		assert!(change.image.is_none());
+		assert!(
+			change.message.contains("could not read"),
+			"{}",
+			change.message
+		);
 	}
 
 	#[test]

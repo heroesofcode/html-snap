@@ -146,6 +146,8 @@ pub(crate) struct Mismatch {
 	pub message: String,
 	/// The `.diff.png`, if this comparison wrote one.
 	pub diff_image: Option<PathBuf>,
+	/// Whether there is no stored screenshot. Not set for errors.
+	pub is_new: bool,
 }
 
 impl From<String> for Mismatch {
@@ -153,6 +155,7 @@ impl From<String> for Mismatch {
 		Self {
 			message,
 			diff_image: None,
+			is_new: false,
 		}
 	}
 }
@@ -250,6 +253,7 @@ pub(crate) fn check(
 	Err(Mismatch {
 		message: msg,
 		diff_image,
+		is_new: old.is_none(),
 	})
 }
 
