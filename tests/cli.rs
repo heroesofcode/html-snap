@@ -190,3 +190,123 @@ fn visual_checks_urls_and_scenarios_with_matching_text() {
 		assert!(snapshot.join("desktop.diff.png").is_file(), "{text}");
 	}
 }
+
+#[test]
+fn report_shows_what_changed_and_is_not_a_page() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let html = root.join("page.html");
+	std::fs::write(&html, "<p>Before</p>").unwrap();
+	std::fs::write(root.join("same.html"), "<p>Same</p>").unwrap();
+	let run = |args: &[&str]| {
+		let mut cmd = test_command(root, args, "no");
+		// Not a browser: only the text is checked.
+		cmd.env("CHROME", &html);
+		run_test(cmd)
+	};
+	let read = || std::fs::read_to_string(root.join("out/report.html")).unwrap();
+
+	let (ok, text) = run(&["--accept"]);
+	assert!(ok, "{text}");
+	std::fs::write(&html, "<p>After & <b>more</b></p>").unwrap();
+
+	let (ok, text) = run(&["--report", "out/report.html"]);
+	assert!(!ok && text.contains("Report: "), "{text}");
+	let report = read();
+	assert!(report.contains("1 failed, 1 passed"), "{report}");
+	assert!(
+		report.contains("page.html <span class=\"failed\">"),
+		"{report}"
+	);
+	assert!(report.contains("&lt;p&gt;Before&lt;/p&gt;"), "{report}");
+	assert!(!report.contains("<b>more</b>"), "{report}");
+	assert!(report.contains("<li>same.html</li>"), "{report}");
+
+	// The report of the last run is replaced, and never checked as a page.
+	std::fs::write(&html, "<p>Before</p>").unwrap();
+	let (ok, text) = run(&["--report", "out/report.html"]);
+	assert!(ok && text.contains("2 passed, 0 failed"), "{text}");
+	assert!(read().contains("0 failed, 2 passed"));
+	let (ok, text) = run(&[]);
+	assert!(ok && text.contains("2 passed, 0 failed"), "{text}");
+}
+
+#[test]
+fn report_never_overwrites_a_page() {
+	let dir = tempfile::tempdir().unwrap();
+	let page = dir.path().join("page.html");
+	std::fs::write(&page, "<p>Sample</p>").unwrap();
+
+	let (ok, text) = run_test(test_command(dir.path(), &["--report", "page.html"], "no"));
+	assert!(!ok && text.contains("is not a report"), "{text}");
+	assert_eq!(std::fs::read_to_string(page).unwrap(), "<p>Sample</p>");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn report_groups_images_by_page_scenario_and_device() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let html = root.join("page.html");
+	std::fs::write(&html, "<p>Before</p>").unwrap();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		"[[scenario]]\nname = 'flow'\npage = '/page.html'\nsteps = [{ checkpoint = 'first' }]\n",
+	)
+	.unwrap();
+	let run = |args: &[&str]| run_test(test_command(root, args, "no"));
+	let images = |html: &str| html.matches("src=\"data:image/png;base64,").count();
+	let read = || std::fs::read_to_string(root.join("report.html")).unwrap();
+	let args = ["-d", "mobile", "--report", "report.html"];
+
+	// New snapshots are not saved on CI: the report has their images.
+	let (ok, text) = run(&args);
+	assert!(!ok, "{text}");
+	let report = read();
+	assert_eq!(images(&report), 6, "{text}");
+	assert!(report.contains("desktop: new screenshot"));
+
+	let (ok, text) = run(&["-d", "mobile", "--accept"]);
+	assert!(ok, "{text}");
+	std::fs::write(&html, "<p>After</p>").unwrap();
+
+	let (ok, text) = run(&args);
+	assert!(!ok, "{text}");
+	let report = read();
+	assert_eq!(images(&report), 6, "{text}");
+	assert!(report.contains("mobile: reference, failure and difference"));
+
+	let order = [
+		"<h2>Pages</h2>",
+		"<h5>desktop</h5>",
+		"<h5>mobile</h5>",
+		"<h2>Scenarios</h2>",
+		"<h4>Checkpoint: first</h4>",
+		"<h4>End of the scenario</h4>",
+	]
+	.map(|part| report.find(part).unwrap_or_else(|| panic!("no {part}")));
+	assert!(order.is_sorted(), "{order:?}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn report_shows_the_step_that_failed() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(root.join("page.html"), "<p hidden id='a'>Sample</p>").unwrap();
+	std::fs::write(
+		root.join("html-snap.toml"),
+		"[[scenario]]\nname = 'broken'\npage = '/page.html'\nsteps = [{ press = 'NoSuchKey' }]\n",
+	)
+	.unwrap();
+
+	let (ok, text) = run_test(test_command(
+		root,
+		&["--scenario", "broken", "--report", "report.html"],
+		"no",
+	));
+	assert!(!ok, "{text}");
+	let report =
+		std::fs::read_to_string(root.join("report.html")).unwrap_or_else(|e| panic!("{e}: {text}"));
+	assert!(report.contains("NoSuchKey"), "{report}");
+}

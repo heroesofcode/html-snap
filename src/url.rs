@@ -22,7 +22,6 @@ use url::Url;
 
 use crate::Device;
 use crate::PageCheck;
-use crate::Screenshot;
 use crate::Step;
 use crate::UpdateMode;
 use crate::browser::Browser;
@@ -31,7 +30,6 @@ use crate::browser::Rendered;
 use crate::browser::SessionState;
 use crate::browser::World;
 use crate::project::fixtures::Fixture;
-use crate::settings::VisualSettings;
 
 /// Folder of the URL snapshots, so they never mix with those of HTML files.
 pub(crate) const URL_DIR: &str = "_url";
@@ -106,6 +104,7 @@ impl UrlCheck {
 				text: Err(msg),
 				screenshots: Vec::new(),
 				browser_error: None,
+				changes: Vec::new(),
 			},
 			links: Vec::new(),
 		}
@@ -184,14 +183,17 @@ struct ScenarioRun<'a> {
 
 struct SnapshotOutput {
 	dir: PathBuf,
+	/// `None` for the page itself, or the end of the scenario.
+	checkpoint: Option<String>,
 	text: String,
 	shots: Vec<(Device, crate::Result<Vec<u8>>)>,
 }
 
 impl SnapshotOutput {
-	fn new(dir: PathBuf, text: String) -> Self {
+	fn new(dir: PathBuf, checkpoint: Option<String>, text: String) -> Self {
 		Self {
 			dir,
+			checkpoint,
 			text,
 			shots: Vec::new(),
 		}
@@ -388,7 +390,10 @@ impl UrlChecker {
 					if device == Device::Desktop {
 						let (text, _) = snapshot(url, &page.rendered()?, &self.selectors);
 						let dir = dir.join("checkpoints").join(folder_name(name));
-						checkpoints.insert(index, SnapshotOutput::new(dir, text));
+						checkpoints.insert(
+							index,
+							SnapshotOutput::new(dir, Some(name.to_string()), text),
+						);
 					}
 					let output = checkpoints.get_mut(&index).expect("desktop runs first");
 					if devices.contains(&device) && self.should_capture(output, mode) {
@@ -425,7 +430,7 @@ impl UrlChecker {
 		// Nothing is saved until every device is done: a step that cannot be done
 		// in one, such as a button hidden on mobile, is a failure. Each
 		// screenshot is taken as soon as its page is ready.
-		let mut output = SnapshotOutput::new(dir.to_path_buf(), text);
+		let mut output = SnapshotOutput::new(dir.to_path_buf(), None, text);
 		let capture = self.should_capture(&output, mode);
 
 		if capture && devices.contains(&Device::Desktop) {
@@ -470,10 +475,11 @@ impl UrlChecker {
 			text: Ok(()),
 			screenshots: Vec::new(),
 			browser_error: None,
+			changes: Vec::new(),
 		};
 		let mut errors = Vec::new();
 		for output in checkpoints.into_values().chain([output]) {
-			self.compare_snapshot(output, mode, &mut errors, &mut check.screenshots);
+			self.compare_snapshot(output, mode, &mut errors, &mut check);
 		}
 		if !errors.is_empty() {
 			check.text = Err(errors.join("\n\n"));
@@ -492,12 +498,21 @@ impl UrlChecker {
 		output: SnapshotOutput,
 		mode: UpdateMode,
 		errors: &mut Vec<String>,
-		screenshots: &mut Vec<(Device, Screenshot)>,
+		check: &mut PageCheck,
 	) {
-		let SnapshotOutput { dir, text, shots } = output;
+		let SnapshotOutput {
+			dir,
+			checkpoint,
+			text,
+			shots,
+		} = output;
+		let mut error = None;
 		let was_pending = crate::html::is_pending(&dir);
 		match crate::html::check_text(&dir, &text, mode) {
-			Err(msg) => errors.push(msg),
+			Err(msg) => {
+				errors.push(msg.clone());
+				error = Some(msg);
+			}
 			Ok(()) if mode != UpdateMode::Always => {
 				crate::page::remove_stale(&dir, was_pending, mode);
 				if !self.always_capture {
@@ -507,18 +522,7 @@ impl UrlChecker {
 			Ok(()) => {}
 		}
 
-		for (device, png) in shots {
-			let screenshot = Screenshot::new(png, mode, |png| {
-				crate::visual::check(
-					&dir.join(device.name()),
-					png,
-					&VisualSettings::default(),
-					mode,
-				)
-			});
-
-			screenshots.push((device, screenshot));
-		}
+		check.add_snapshot(&dir, checkpoint, error, shots, mode);
 	}
 
 	fn screenshot(&self, page: &Page, device: Device, full_page: bool) -> crate::Result<Vec<u8>> {

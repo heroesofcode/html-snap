@@ -140,12 +140,32 @@ fn faded(p: &Rgba<u8>) -> Rgba<u8> {
 	Rgba([v, v, v, 255])
 }
 
+/// Why a screenshot did not match.
+#[derive(Debug)]
+pub(crate) struct Mismatch {
+	pub message: String,
+	/// The `.diff.png`, if this comparison wrote one.
+	pub diff_image: Option<PathBuf>,
+	/// Whether there is no stored screenshot. Not set for errors.
+	pub is_new: bool,
+}
+
+impl From<String> for Mismatch {
+	fn from(message: String) -> Self {
+		Self {
+			message,
+			diff_image: None,
+			is_new: false,
+		}
+	}
+}
+
 pub(crate) fn check(
 	base: &Path,
 	png: &[u8],
 	settings: &VisualSettings,
 	mode: UpdateMode,
-) -> Result<(), String> {
+) -> Result<(), Mismatch> {
 	let path = with_suffix(base, PNG_EXT);
 	let pending = pending_path(&path);
 	let diff_path = with_suffix(base, DIFF_SUFFIX);
@@ -214,6 +234,8 @@ pub(crate) fn check(
 		msg.push_str(&format!("\nWrote {}", pending.display()));
 	}
 
+	let mut diff_image = None;
+
 	// Written even when nothing else is (on CI), to see what broke: it is not
 	// a snapshot, so it changes nothing that gets accepted.
 	if let (Some(old), Some(diff)) = (&old, &diff) {
@@ -221,13 +243,18 @@ pub(crate) fn check(
 			.save(&diff_path)
 			.map_err(|e| e.to_string())?;
 		msg.push_str(&format!("\nDiff image: {}", diff_path.display()));
+		diff_image = Some(diff_path);
 	}
 
 	if mode == UpdateMode::New {
 		msg.push_str(&crate::review::hint());
 	}
 
-	Err(msg)
+	Err(Mismatch {
+		message: msg,
+		diff_image,
+		is_new: old.is_none(),
+	})
 }
 
 /// `x.png` -> `x.png.new`.
@@ -359,7 +386,8 @@ mod tests {
 			&settings,
 			UpdateMode::New,
 		)
-		.unwrap_err();
+		.unwrap_err()
+		.message;
 		assert!(err.contains("4x4 -> 6x4"), "{err}");
 
 		// Reference, failure and difference side by side, each 6 wide.
@@ -381,7 +409,9 @@ mod tests {
 		check(&base, &red, &settings, UpdateMode::No).unwrap();
 
 		// On CI: only the diff image is written.
-		let err = check(&base, &blue, &settings, UpdateMode::No).unwrap_err();
+		let err = check(&base, &blue, &settings, UpdateMode::No)
+			.unwrap_err()
+			.message;
 		assert!(err.contains("Diff image:"), "{err}");
 		assert!(!dir.path().join("mod__shot.png.new").exists());
 		assert!(dir.path().join("mod__shot.diff.png").exists());
