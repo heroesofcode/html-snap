@@ -126,7 +126,7 @@ steps = [{ wait-for = "text=Orders unavailable" }]
 | `content-type` | The response media type. Defaults to the type inferred from the filename |
 | `headers` | Additional response headers, such as `{ "Access-Control-Allow-Origin" = "*" }` |
 
-For a cross-origin request that requires a CORS preflight, html-snap answers it using the matched fixture's CORS headers. The fixture's HTTP method is allowed by default. Set `Access-Control-Allow-Origin` and, when needed, `Access-Control-Allow-Headers` on the fixture. An explicit `OPTIONS` fixture takes precedence.
+For a cross-origin request that requires a CORS preflight, html-snap matches the fixture using the method named in `Access-Control-Request-Method`. It responds with the fixture's CORS headers and allows that method by default. Set `Access-Control-Allow-Origin` and, when needed, `Access-Control-Allow-Headers` on the fixture. An `OPTIONS` fixture can serve an application's own `OPTIONS` request with its configured status and body.
 
 The browser sends unmatched requests as usual. [`Offline mode`](#the-same-every-day) still blocks requests to other origins, including requests from workers loaded from fixtures. Fixtures intercept requests made by the browser. Requests made by the app's server use its own API configuration.
 

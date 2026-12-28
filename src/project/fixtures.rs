@@ -108,18 +108,23 @@ impl Fixture {
 }
 
 pub(crate) fn response<'a>(
-	mut fixtures: impl Iterator<Item = &'a Fixture> + Clone,
+	mut fixtures: impl Iterator<Item = &'a Fixture>,
 	request: &Network::Request,
 	request_id: Fetch::RequestId,
 	url: &Url,
 	site: &Origin,
 ) -> Option<Fetch::FulfillRequest> {
-	if let Some(fixture) = fixtures
-		.clone()
-		.find(|fixture| fixture.matches(&request.method, url, site))
-	{
-		return Some(fixture.response(request_id));
-	}
+	let preflight = preflight_method(request);
+	let method = preflight.unwrap_or(&request.method);
+	let fixture = fixtures.find(|fixture| fixture.matches(method, url, site))?;
+	Some(if preflight.is_some() {
+		fixture.preflight(request_id)
+	} else {
+		fixture.response(request_id)
+	})
+}
+
+fn preflight_method(request: &Network::Request) -> Option<&str> {
 	if request.method != "OPTIONS" {
 		return None;
 	}
@@ -131,9 +136,7 @@ pub(crate) fn response<'a>(
 			.and_then(|(_, value)| value.as_str())
 	};
 	header("Origin")?;
-	let method = header("Access-Control-Request-Method")?;
-	let fixture = fixtures.find(|fixture| fixture.matches(method, url, site))?;
-	Some(fixture.preflight(request_id))
+	header("Access-Control-Request-Method")
 }
 
 impl FixtureConfig {

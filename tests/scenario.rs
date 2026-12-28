@@ -319,6 +319,7 @@ fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
 	std::fs::write(root.join("body.txt"), "fixture response").unwrap();
+	std::fs::write(root.join("options.txt"), "options response").unwrap();
 	std::fs::write(
 		root.join("index.html"),
 		format!(
@@ -329,7 +330,8 @@ fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
 			(async () => {{
 				const allowed = await post({{ 'Content-Type': 'application/json' }});
 				const denied = await post({{ 'X-Unlisted': 'yes' }}).then(() => 'allowed', () => 'blocked');
-				document.querySelector('#result').textContent = await allowed.text() + ' ' + denied;
+				const options = await fetch('{api}/orders', {{ method: 'OPTIONS' }});
+				document.querySelector('#result').textContent = [await allowed.text(), denied, options.status, await options.text()].join(' ');
 			}})();
 		</script>
 	"#
@@ -342,8 +344,9 @@ fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
 		page = "/index.html"
 		fixtures = [
 			{{ path = "{api}/orders", method = "POST", file = "body.txt", headers = {{ "Access-Control-Allow-Origin" = "*", "Access-Control-Allow-Headers" = "Content-Type" }} }},
+			{{ path = "{api}/orders", method = "OPTIONS", status = 202, file = "options.txt", headers = {{ "Access-Control-Allow-Origin" = "*" }} }},
 		]
-		steps = [{{ wait-for = "text=fixture response blocked" }}]
+		steps = [{{ wait-for = "text=fixture response blocked 202 options response" }}]
 	"##)).unwrap();
 	let (ok, text) = run(
 		root,
