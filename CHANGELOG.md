@@ -2,6 +2,79 @@
 
 All notable changes to this project are documented here.
 
+## [0.9.0](https://github.com/heroesofcode/html-snap/compare/v0.8.0...v0.9.0) - 2026-12-28
+
+html-snap 0.9.0 catches changes that only show in the pixels, with `--visual`, and puts everything a run found in one HTML file, with `--report`. [Scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) can now check the page in the middle of the steps, log in once for all of them, and answer API requests from files. If you match on `Step` or build a `PageCheck` in Rust, there are two breaking changes.
+
+### Added
+
+- **`--visual`:** compares the screenshots on every run, and fails if a pixel changed, even when the text snapshot is the same. It works with HTML files, URLs and scenarios, and writes a `*.diff.png` of what changed:
+  ```sh
+  cargo html-snap test --visual --accept  # save the baselines
+  cargo html-snap test --visual           # check text and pixels
+  ```
+  Before, only the text snapshot decided, so a change of color or spacing passed; without `--visual`, it is still so. It needs a Chromium-based browser, and a screenshot that cannot be taken fails the check. Screenshots depend on the system and its fonts: save and check them on the same system, with the same browser version. ([#66](https://github.com/heroesofcode/html-snap/pull/66))
+- **`--report <file>`:** writes one HTML file with every text diff and image of the run, by page, scenario, checkpoint and device:
+  ```sh
+  cargo html-snap test --report html-snap-report.html
+  ```
+  The images are inside the file, so you can send it to someone or [upload it on CI](https://heroesofcode.github.io/html-snap/guide/ci), where it also has the screenshots of new pages. Each run replaces the last report, but an HTML file that is not a report is never overwritten. Without `--visual`, a change of pixels alone is not in the report. It shows the content of your pages to anyone who can open it. ([#70](https://github.com/heroesofcode/html-snap/pull/70))
+- **`checkpoint` step:** checks the page at that point of the scenario, such as an open menu or a validation error, and then goes on. Before, only the end of the scenario was checked, and each state needed a scenario of its own:
+  ```toml
+  steps = [
+    { click = "@open-menu" },
+    { checkpoint = "menu-open" },
+    { click = "@submit" },
+    { checkpoint = "validation", selector = "@form-error" },
+  ]
+  ```
+  Each one has its own text snapshot and screenshots, in `checkpoints/<name>/` inside the folder of the scenario, so its name must be unique there. `selector` crops the screenshot to one element; the text snapshot is still of the whole page. The end of the scenario is checked as before. ([#68](https://github.com/heroesofcode/html-snap/pull/68))
+- **`[session.<name>]`:** write the login once, and start the scenarios that need it already signed in. Before, each scenario had to repeat the steps of the login:
+  ```toml
+  [session.member]
+  page = "/login/"
+  steps = [
+    { fill = "label=Email", with = "member@example.test" },
+    { fill = "label=Password", with = "test-password" },
+    { click = "text=Sign in" },
+    { wait-for = "@account-menu" },
+  ]
+
+  [[scenario]]
+  name = "orders"
+  page = "/orders/"
+  session = "member"
+  steps = []
+  ```
+  The login runs once for each device, the first time it is needed, and each scenario gets its own copy of the cookies, `localStorage` and `sessionStorage`. They stay in memory, only for that run. What changes on the server, such as the database or a logout that ends the session there, is still shared between scenarios. A session cannot have checkpoints, and must end on the same origin as the scenario. ([#69](https://github.com/heroesofcode/html-snap/pull/69))
+- **`fixtures`:** answers requests of the browser with files of the project, so a page that loads data from an API is always the same, and an error is easy to show:
+  ```toml
+  fixtures = [{ path = "/api/orders?view=recent", file = "tests/fixtures/orders.json" }]
+
+  [[scenario]]
+  name = "orders-unavailable"
+  page = "/orders/"
+  fixtures = [
+    { path = "/api/orders?view=recent", file = "tests/fixtures/orders-error.json", status = 503 },
+  ]
+  steps = [{ wait-for = "text=Orders unavailable" }]
+  ```
+  The list at the top is for URLs, sessions and scenarios, and a scenario can replace an answer for itself. The method, the path and the query must match exactly; other requests go on as usual. `method`, `content-type` and `headers` can also be set. Only requests made by the browser are answered, not those made by the server of the site. ([#69](https://github.com/heroesofcode/html-snap/pull/69))
+
+### Changed
+
+- **Breaking, `Step::Checkpoint`:** for those who use html-snap as a Rust library, `Step` has a new variant. A `match` on it needs an arm for it, or `_`:
+  ```rust
+  match step {
+      Step::Checkpoint { name, selector } => { /* ... */ }
+      _ => { /* ... */ }
+  }
+  ```
+  `html-snap.toml` needs no change. ([#68](https://github.com/heroesofcode/html-snap/pull/68))
+- **Breaking, `PageCheck::changes`:** `PageCheck` has a new field, used by the report. It is hidden from the documentation and may change in any version. Code that only reads the `PageCheck` returned by `check_page` needs no change; code that builds one with `PageCheck { .. }` no longer compiles without it. ([#70](https://github.com/heroesofcode/html-snap/pull/70))
+
+**Full Changelog**: https://github.com/heroesofcode/html-snap/compare/v0.8.0...v0.9.0
+
 ## [0.8.0](https://github.com/heroesofcode/html-snap/compare/v0.7.0...v0.8.0) - 2026-12-21
 
 html-snap 0.8.0 makes [scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) easier to write and to keep: find elements by their `data-testid`, text or label instead of a CSS selector, move the mouse over a menu and press keys, and run the scenarios from `cargo test`. If you match on `Step` in Rust, there is one breaking change.
