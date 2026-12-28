@@ -313,15 +313,22 @@ pub enum Step {
 	WaitFor {
 		selector: String,
 	},
+	/// Compares the page at this point in the scenario. If given, `selector`
+	/// limits the screenshot to the element's bounding box.
+	Checkpoint {
+		name: String,
+		selector: Option<String>,
+	},
 }
 
 impl Step {
-	fn selector(&self) -> Option<&str> {
+	pub(crate) fn selector(&self) -> Option<&str> {
 		match self {
 			Self::Fill { selector, .. }
 			| Self::Click { selector }
 			| Self::Hover { selector }
 			| Self::WaitFor { selector } => Some(selector),
+			Self::Checkpoint { selector, .. } => selector.as_deref(),
 			Self::Press { .. } => None,
 		}
 	}
@@ -342,6 +349,7 @@ impl std::fmt::Display for Step {
 			Self::Hover { selector } => write!(f, "hover {selector}"),
 			Self::Press { key } => write!(f, "press {key}"),
 			Self::WaitFor { selector } => write!(f, "wait-for {selector}"),
+			Self::Checkpoint { name, .. } => write!(f, "checkpoint {name:?}"),
 		}
 	}
 }
@@ -822,13 +830,26 @@ impl Page {
 	}
 
 	/// Does the steps of a scenario, waiting for the page after each one.
-	pub(crate) fn run(&self, steps: &[Step]) -> Result<()> {
+	pub(crate) fn run(
+		&self,
+		steps: &[Step],
+		mut checkpoint: impl FnMut(usize, &str, Option<&str>) -> Result<()>,
+	) -> Result<()> {
 		for (i, step) in steps.iter().enumerate() {
-			self
-				.step(step)
-				.and_then(|()| self.settle())
-				.and_then(|()| self.location())
-				.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
+			let result = if let Step::Checkpoint { name, selector } = step {
+				let visible = selector.as_deref().map_or(Ok(()), |selector| {
+					self
+						.wait_visible(selector, true)
+						.map_err(|e| Error::Browser(format!("{selector:?}: {e}")))
+				});
+				visible.and_then(|()| checkpoint(i, name, selector.as_deref()))
+			} else {
+				self
+					.step(step)
+					.and_then(|()| self.settle())
+					.and_then(|()| self.location().map(|_| ()))
+			};
+			result.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
 		}
 
 		Ok(())
@@ -850,6 +871,7 @@ impl Page {
 
 		match step {
 			Step::WaitFor { .. } | Step::Press { .. } => Ok(()),
+			Step::Checkpoint { .. } => unreachable!("handled in run"),
 			Step::Click { .. } => {
 				let element = self.element(selector)?;
 				self.keep_hover(&element)?;
@@ -1021,9 +1043,15 @@ impl Page {
 	/// content clipped with `overflow: hidden` stays hidden.
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
-		let shot = self
-			.content_size()
-			.and_then(|(w, h)| self.capture(Some((w, h))));
+		let shot = self.content_size().and_then(|(width, height)| {
+			self.capture(Some(Viewport {
+				x: 0.0,
+				y: 0.0,
+				width,
+				height,
+				scale: 1.0,
+			}))
+		});
 
 		if expanded {
 			let restored = self.eval(RESTORE_SCROLLERS_JS);
@@ -1035,6 +1063,53 @@ impl Page {
 		}
 
 		shot
+	}
+
+	/// Crops to the element's border box without scrolling the page.
+	fn element_screenshot(&self, selector: &str) -> Result<Vec<u8>> {
+		let bounds = self.eval_string(&format!(
+			"(() => {{ const r = {}?.getBoundingClientRect(); if (!r) return ''; \
+			 const x = Math.max(0, r.left + scrollX), y = Math.max(0, r.top + scrollY); \
+			 return [x, y, r.right + scrollX - x, r.bottom + scrollY - y].join(' '); }})()",
+			find(selector)
+		))?;
+		let coords: Vec<f64> = bounds
+			.split_whitespace()
+			.filter_map(|n| n.parse().ok())
+			.collect();
+		match coords.as_slice() {
+			&[x, y, width, height] if width > 0.0 && height > 0.0 => self.capture(Some(Viewport {
+				x,
+				y,
+				width,
+				height,
+				scale: 1.0,
+			})),
+			_ => Err(Error::Browser(format!(
+				"{selector:?} has no area to capture"
+			))),
+		}
+	}
+
+	/// Uses temporary screenshot styles and leaves the current viewport in place.
+	pub(crate) fn checkpoint_screenshot(
+		&self,
+		css: &str,
+		full_page: bool,
+		selector: Option<&str>,
+	) -> Result<Vec<u8>> {
+		let shot = self
+			.eval(&stabilization_script(css, true))
+			.and_then(|()| match selector {
+				Some(selector) => self.element_screenshot(selector),
+				None if full_page => self.full_screenshot(),
+				None => self.capture(None),
+			});
+		let restored = self.eval(
+			"(() => { const key = Symbol.for('html-snap:checkpoint-style'); \
+			 window[key]?.remove(); delete window[key]; })()",
+		);
+		shot.and_then(|png| restored.map(|()| png))
 	}
 
 	/// PNG screenshot of what is on the screen of `device`, where the page is
@@ -1243,22 +1318,17 @@ impl Page {
 		Ok((width, height))
 	}
 
-	/// The page from its top, in `size`, or what is on the screen.
-	fn capture(&self, size: Option<(f64, f64)>) -> Result<Vec<u8>> {
+	/// A rectangle of the page, or what is on the screen.
+	fn capture(&self, clip: Option<Viewport>) -> Result<Vec<u8>> {
+		let capture_beyond_viewport = clip.is_some();
 		let data = self
 			.tab
 			.call_method(CaptureScreenshot {
 				format: Some(CaptureScreenshotFormatOption::Png),
 				quality: None,
-				clip: size.map(|(width, height)| Viewport {
-					x: 0.0,
-					y: 0.0,
-					width,
-					height,
-					scale: 1.0,
-				}),
+				clip,
 				from_surface: Some(true),
-				capture_beyond_viewport: Some(size.is_some()),
+				capture_beyond_viewport: Some(capture_beyond_viewport),
 				optimize_for_speed: None,
 			})
 			.map_err(err)?
@@ -1274,18 +1344,26 @@ impl Page {
 	/// Stops animations and waits for the fonts, for a screenshot. `css` is
 	/// added to the page too.
 	pub(crate) fn stabilize(&self, css: &str) -> Result<()> {
-		let js = format!(
-			"(async () => {{ \
+		self.eval(&stabilization_script(css, false))
+	}
+}
+
+fn stabilization_script(css: &str, temporary: bool) -> String {
+	let remember = if temporary {
+		"window[Symbol.for('html-snap:checkpoint-style')] = s;"
+	} else {
+		""
+	};
+	format!(
+		"(async () => {{ \
                const s = document.createElement('style'); \
                s.textContent = {css:?}; \
                document.head.appendChild(s); \
+               {remember} \
                if (document.fonts) await document.fonts.ready; \
              }})()",
-			css = format!("{STABILIZE_CSS} {css}")
-		);
-
-		self.eval(&js)
-	}
+		css = format!("{STABILIZE_CSS} {css}")
+	)
 }
 
 #[cfg(test)]

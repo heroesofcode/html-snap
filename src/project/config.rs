@@ -65,12 +65,19 @@ pub(crate) struct StepConfig {
 	hover: Option<String>,
 	press: Option<String>,
 	wait_for: Option<String>,
+	checkpoint: Option<String>,
+	/// Optional screenshot target, with `checkpoint`.
+	selector: Option<String>,
 }
 
-const STEPS: &str = "{ fill = \"<selector>\", with = \"<text>\" }, { click = \"<selector>\" }, { hover = \"<selector>\" }, { press = \"<key>\" }, { wait-for = \"<selector>\" }";
+const STEPS: &str = "{ fill = \"<selector>\", with = \"<text>\" }, { click = \"<selector>\" }, { hover = \"<selector>\" }, { press = \"<key>\" }, { wait-for = \"<selector>\" }, { checkpoint = \"<name>\" } (optionally with selector)";
 
 impl StepConfig {
 	fn step(&self) -> Option<Step> {
+		if self.selector.is_some() && self.checkpoint.is_none() {
+			return None;
+		}
+
 		let fields = (
 			&self.fill,
 			&self.with,
@@ -78,22 +85,27 @@ impl StepConfig {
 			&self.hover,
 			&self.press,
 			&self.wait_for,
+			&self.checkpoint,
 		);
 
 		Some(match fields {
-			(Some(selector), Some(value), None, None, None, None) => Step::Fill {
+			(Some(selector), Some(value), None, None, None, None, None) => Step::Fill {
 				selector: selector.clone(),
 				value: value.clone(),
 			},
-			(None, None, Some(selector), None, None, None) => Step::Click {
+			(None, None, Some(selector), None, None, None, None) => Step::Click {
 				selector: selector.clone(),
 			},
-			(None, None, None, Some(selector), None, None) => Step::Hover {
+			(None, None, None, Some(selector), None, None, None) => Step::Hover {
 				selector: selector.clone(),
 			},
-			(None, None, None, None, Some(key), None) => Step::Press { key: key.clone() },
-			(None, None, None, None, None, Some(selector)) => Step::WaitFor {
+			(None, None, None, None, Some(key), None, None) => Step::Press { key: key.clone() },
+			(None, None, None, None, None, Some(selector), None) => Step::WaitFor {
 				selector: selector.clone(),
+			},
+			(None, None, None, None, None, None, Some(name)) => Step::Checkpoint {
+				name: name.clone(),
+				selector: self.selector.clone(),
 			},
 			_ => return None,
 		})
@@ -102,7 +114,7 @@ impl StepConfig {
 
 impl Scenario {
 	pub(crate) fn steps(&self) -> Result<Vec<Step>> {
-		self
+		let steps = self
 			.steps
 			.iter()
 			.enumerate()
@@ -115,22 +127,22 @@ impl Scenario {
 					)
 				})?;
 
-				for selector in [&config.fill, &config.click, &config.hover, &config.wait_for]
-					.into_iter()
-					.flatten()
-				{
+				if let Some(selector) = step.selector() {
 					let example = match selector.trim() {
-						"@" => "\"@submit\"",
-						"text=" => "\"text=Send\"",
-						"label=" => "\"label=Email\"",
-						_ => continue,
+						"" => Some("\"#submit\""),
+						"@" => Some("\"@submit\""),
+						"text=" => Some("\"text=Send\""),
+						"label=" => Some("\"label=Email\""),
+						_ => None,
 					};
 
-					bail!(
-						"step {} of scenario {:?}: write what to find, such as {example}",
-						i + 1,
-						self.name
-					);
+					if let Some(example) = example {
+						bail!(
+							"step {} of scenario {:?}: write what to find, such as {example}",
+							i + 1,
+							self.name
+						);
+					}
 				}
 
 				if config.press.as_deref() == Some("") {
@@ -143,7 +155,11 @@ impl Scenario {
 
 				Ok(step)
 			})
-			.collect()
+			.collect::<Result<Vec<_>>>()?;
+		crate::url::validate_checkpoints(&steps)
+			.map_err(anyhow::Error::msg)
+			.with_context(|| format!("scenario {:?}", self.name))?;
+		Ok(steps)
 	}
 }
 
@@ -287,7 +303,8 @@ mod tests {
 	fn reads_scenarios() {
 		let config = Config::parse(
 			"[[scenario]]\nname = 'a'\npage = '/login'\nsteps = [\n  { fill = '#user', with = 'x' },\n  \
-			 { click = 'button' },\n  { hover = '#menu' },\n  { press = 'Enter' },\n  { wait-for = '@error' },\n]\n",
+			 { click = 'button' },\n  { hover = '#menu' },\n  { press = 'Enter' },\n  { wait-for = '@error' },\n  \
+			 { checkpoint = 'form' },\n  { checkpoint = 'error', selector = '@error' },\n]\n",
 		)
 		.unwrap();
 
@@ -309,6 +326,14 @@ mod tests {
 				},
 				Step::WaitFor {
 					selector: "@error".into()
+				},
+				Step::Checkpoint {
+					name: "form".into(),
+					selector: None,
+				},
+				Step::Checkpoint {
+					name: "error".into(),
+					selector: Some("@error".into()),
 				},
 			]
 		);
@@ -349,6 +374,11 @@ mod tests {
 			scenario("a", "/", "{ press = '' }"),
 			scenario("a", "/", "{ press = 'Enter', with = 'x' }"),
 			scenario("a", "/", "{ hover = 'a', click = 'b' }"),
+			scenario("a", "/", "{ click = 'a', selector = 'a' }"),
+			scenario("a", "/", "{ click = 'a', checkpoint = 'a' }"),
+			scenario("a", "/", "{ checkpoint = ' ' }"),
+			scenario("a", "/", "{ checkpoint = 'a', selector = '@' }"),
+			scenario("a", "/", "{ checkpoint = 'a' }, { checkpoint = 'a' }"),
 			format!("{ok}{ok}"),
 		] {
 			assert!(Config::parse(&text).is_err(), "{text}");

@@ -60,11 +60,38 @@ fn scenarios() {
 | `{ hover = "#menu" }` | Move the mouse over an element, for a menu that opens with `:hover` or `mouseenter`. Its `:hover` stays, also in the screenshots, until a `click` elsewhere or another `hover`: clicking an item of its menu keeps the menu open. A menu closed by `mouseleave` closes as in the browser, if the page moves under the mouse |
 | `{ press = "Enter" }` | Press a key in the element that has the focus: the field of the last `fill`, or the page. `Enter` sends a form, `Escape` closes a dialog. Other keys: `Tab`, `ArrowDown`, `Backspace` and the names of [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values) |
 | `{ wait-for = ".error" }` | Wait for an element to appear |
+| `{ checkpoint = "error", selector = ".error" }` | Check the page at this step, with an optional screenshot target |
 
 - Elements are found with CSS selectors, or [by their `data-testid`, text or label](#names-for-the-elements). The first one that matches is used, once it is visible. If it is not after 10 seconds, the scenario fails and says which step it was.
 - After each step, html-snap waits until the page has no request in progress and stops changing. `wait-for` is for what comes later than that, and to be sure that the right screen is checked.
 - What was typed in a field is in the screenshots, but not in the text snapshot.
 - A scenario starts with no cookies, and is done once for each device: if a step cannot be done on mobile, because the button is inside a closed menu for example, it fails. Use `-d desktop` to leave mobile out. The forms are really sent: use a test database.
+
+## Checkpoints
+
+Add checkpoints to compare intermediate states in a single run. The scenario continues from each checkpoint and still compares its final state.
+
+```toml
+[[scenario]]
+name = "checkout"
+page = "/checkout/"
+steps = [
+  { click = "@open-menu" },
+  { checkpoint = "menu-open" },
+  { click = "@checkout" },
+  { click = "@submit" },
+  { checkpoint = "validation", selector = "@form-error" },
+  { fill = "label=Email", with = "ana@example.com" },
+  { click = "@submit" },
+  { checkpoint = "confirmation", selector = ".confirmation" },
+]
+```
+
+Each checkpoint name must be unique within its scenario. For example, `validation` stores its own `page.snap` and screenshots in `tests/snapshots/_scenario/checkout/checkpoints/validation/`.
+
+- The text snapshot records the whole rendered page on desktop. With `selector`, each screenshot is cropped to the visible element's bounding box. The selector accepts CSS, `@testid`, `text=` and `label=`, just like other steps. The scenario fails at the checkpoint if the target cannot be found.
+- Without a selector, a checkpoint captures the whole page or the current viewport when `full-page = false`. A selector takes precedence over `full-page`.
+- Use [`--visual`](/guide/screenshots#flag-visual-changes) to compare pixels at every checkpoint even when its text matches. Use `--accept` to save baselines, or `review` to accept pending snapshots individually.
 
 ## Names for the elements
 

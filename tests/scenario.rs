@@ -8,6 +8,8 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU8;
+use std::sync::atomic::Ordering;
 
 /// A form answered by the server, and one drawn by JavaScript the way React
 /// does it: it only knows what `input` events told it.
@@ -131,6 +133,139 @@ fn run(root: &Path, args: &[&str]) -> (bool, String) {
 		out.status.success(),
 		String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
 	)
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
+	let revision = Arc::new(AtomicU8::new(0));
+	let state = Arc::clone(&revision);
+	let site = server::serve(move |path| {
+		let revision = state.load(Ordering::Relaxed);
+		let (mime, body) = match path {
+			"/error" if revision == 1 => ("text/plain", "Try again"),
+			"/error" => ("text/plain", "Required"),
+			"/badge.svg" if revision == 2 => (
+				"image/svg+xml",
+				"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='blue'/></svg>",
+			),
+			"/badge.svg" => (
+				"image/svg+xml",
+				"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='red'/></svg>",
+			),
+			_ => (
+				"text/html",
+				r#"
+				<meta name="viewport" content="width=device-width, initial-scale=1">
+				<button id="menu">Menu</button><button id="submit">Submit</button><button id="reset">Reset</button>
+				<p id="state">Ready</p>
+				<div data-testid="message" hidden style="position:absolute;left:32px;top:1200px;width:90px;height:44px">
+					<img src="/badge.svg" alt=""><span></span>
+				</div>
+				<script>
+					const state = document.querySelector('#state');
+					const message = document.querySelector('[data-testid=message]');
+					const detail = message.querySelector('span');
+					document.querySelector('#menu').onclick = () => state.textContent = 'Menu open';
+					document.querySelector('#submit').onclick = async () => {
+						state.textContent = 'Validation';
+						detail.textContent = await (await fetch('/error')).text();
+						message.hidden = false;
+					};
+					document.querySelector('#reset').onclick = () => {
+						state.textContent = scrollY === 0 ? 'Done' : 'Page moved';
+						message.hidden = true;
+						detail.textContent = '';
+					};
+				</script>
+			"#,
+			),
+		};
+		("200 OK", mime, body.to_owned())
+	});
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	let config = format!(
+		r##"
+		url = "{site}"
+		[[scenario]]
+		name = "flow"
+		page = "/"
+		full-page = false
+		steps = [
+			{{ click = "#menu" }},
+			{{ checkpoint = "menu-open" }},
+			{{ click = "#submit" }},
+			{{ checkpoint = "validation", selector = "@message" }},
+			{{ click = "#reset" }},
+			{{ checkpoint = "confirmation" }},
+		]
+	"##
+	);
+	std::fs::write(root.join("html-snap.toml"), &config).unwrap();
+	let (ok, text) = run(root, &["--scenario", "flow", "--visual", "--accept"]);
+	assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+
+	let scenario = root.join("tests/snapshots/_scenario/flow");
+	let checkpoints = scenario.join("checkpoints");
+	let validation = checkpoints.join("validation");
+	for (folder, state) in [
+		(checkpoints.join("menu-open"), ">Menu open</p>"),
+		(validation.clone(), ">Required</span>"),
+		(checkpoints.join("confirmation"), ">Done</p>"),
+		(scenario.clone(), ">Done</p>"),
+	] {
+		let snap = std::fs::read_to_string(folder.join("page.snap")).unwrap();
+		assert!(snap.contains(state), "{snap}");
+		assert!(!snap.contains("caret-color: transparent"), "{snap}");
+	}
+	let desktop = image::open(validation.join("desktop.png"))
+		.unwrap()
+		.to_rgb8();
+	let mobile = image::open(validation.join("mobile.png"))
+		.unwrap()
+		.to_rgb8();
+	assert_eq!(desktop.dimensions(), (90, 44));
+	assert_eq!(mobile.dimensions(), (180, 88));
+	assert_eq!(desktop.get_pixel(5, 5).0, [255, 0, 0]);
+	assert_eq!(mobile.get_pixel(10, 10).0, [255, 0, 0]);
+
+	revision.store(1, Ordering::Relaxed);
+	let (ok, text) = run(root, &["--scenario", "flow", "-d", "desktop"]);
+	assert!(
+		!ok && text.contains("Try again") && text.contains("0 passed, 1 failed"),
+		"{text}"
+	);
+	assert!(!scenario.join("desktop.diff.png").exists(), "{text}");
+
+	revision.store(2, Ordering::Relaxed);
+	let (ok, text) = run(root, &["--scenario", "flow", "-d", "desktop", "--visual"]);
+	assert!(!ok && text.contains("visual snapshot mismatch"), "{text}");
+	assert!(validation.join("desktop.diff.png").is_file(), "{text}");
+	assert!(
+		!checkpoints.join("confirmation/desktop.diff.png").exists(),
+		"{text}"
+	);
+	assert!(!scenario.join("desktop.diff.png").exists(), "{text}");
+
+	let invalid = config
+		.replace("\"flow\"", "\"invalid\"")
+		.replace("\"@message\"", "\"[\"");
+	std::fs::write(root.join("html-snap.toml"), invalid).unwrap();
+	let (ok, text) = run(
+		root,
+		&["--scenario", "invalid", "-d", "desktop", "--accept"],
+	);
+	assert!(
+		!ok
+			&& text.contains("step 4 (checkpoint \"validation\")")
+			&& text.contains("invalid CSS selector"),
+		"{text}"
+	);
+	assert!(
+		!root.join("tests/snapshots/_scenario/invalid").exists(),
+		"{text}"
+	);
 }
 
 #[test]
