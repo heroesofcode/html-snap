@@ -90,7 +90,7 @@ steps = [
 Each checkpoint name must be unique within its scenario. For example, `validation` stores its own `page.snap` and screenshots in `tests/snapshots/_scenario/checkout/checkpoints/validation/`.
 
 - The text snapshot records the whole rendered page on desktop. With `selector`, each screenshot is cropped to the visible element's bounding box. The selector accepts CSS, `@testid`, `text=` and `label=`, just like other steps. The scenario fails at the checkpoint if the target cannot be found.
-- Without a selector, a checkpoint captures the whole page or the current viewport when `full-page = false`. A selector takes precedence over `full-page`.
+- Without a selector, a checkpoint captures the whole page or the current viewport when `full-page = false`. A selector takes precedence over `full-page`. Checkpoint images capture the page as drawn, including active animations and the visible portion of nested scroll areas. Elements in `ignore` are masked in the resulting image.
 - Use [`--visual`](/guide/screenshots#flag-visual-changes) to compare pixels at every checkpoint even when its text matches. Use `--accept` to save baselines, or `review` to accept pending snapshots individually.
 
 ## Names for the elements

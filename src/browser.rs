@@ -3,6 +3,7 @@
 //! at the binary): see [`crate::finder`].
 
 use std::collections::HashSet;
+use std::io::Cursor;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -842,7 +843,10 @@ impl Page {
 						.wait_visible(selector, true)
 						.map_err(|e| Error::Browser(format!("{selector:?}: {e}")))
 				});
-				visible.and_then(|()| checkpoint(i, name, selector.as_deref()))
+				visible
+					.and_then(|()| self.settle())
+					.and_then(|()| self.location())
+					.and_then(|_| checkpoint(i, name, selector.as_deref()))
 			} else {
 				self
 					.step(step)
@@ -1043,15 +1047,9 @@ impl Page {
 	/// content clipped with `overflow: hidden` stays hidden.
 	pub(crate) fn full_screenshot(&self) -> Result<Vec<u8>> {
 		let expanded = self.expand_scrollers()?;
-		let shot = self.content_size().and_then(|(width, height)| {
-			self.capture(Some(Viewport {
-				x: 0.0,
-				y: 0.0,
-				width,
-				height,
-				scale: 1.0,
-			}))
-		});
+		let shot = self
+			.document_clip()
+			.and_then(|clip| self.capture(Some(clip)));
 
 		if expanded {
 			let restored = self.eval(RESTORE_SCROLLERS_JS);
@@ -1065,8 +1063,19 @@ impl Page {
 		shot
 	}
 
-	/// Crops to the element's border box without scrolling the page.
-	fn element_screenshot(&self, selector: &str) -> Result<Vec<u8>> {
+	fn document_clip(&self) -> Result<Viewport> {
+		let (width, height) = self.content_size()?;
+		Ok(Viewport {
+			x: 0.0,
+			y: 0.0,
+			width,
+			height,
+			scale: 1.0,
+		})
+	}
+
+	/// Finds the element's border box in document coordinates.
+	fn element_clip(&self, selector: &str) -> Result<Viewport> {
 		let bounds = self.eval_string(&format!(
 			"(() => {{ const r = {}?.getBoundingClientRect(); if (!r) return ''; \
 			 const x = Math.max(0, r.left + scrollX), y = Math.max(0, r.top + scrollY); \
@@ -1078,38 +1087,90 @@ impl Page {
 			.filter_map(|n| n.parse().ok())
 			.collect();
 		match coords.as_slice() {
-			&[x, y, width, height] if width > 0.0 && height > 0.0 => self.capture(Some(Viewport {
+			&[x, y, width, height] if width > 0.0 && height > 0.0 => Ok(Viewport {
 				x,
 				y,
 				width,
 				height,
 				scale: 1.0,
-			})),
+			}),
 			_ => Err(Error::Browser(format!(
 				"{selector:?} has no area to capture"
 			))),
 		}
 	}
 
-	/// Uses temporary screenshot styles and leaves the current viewport in place.
+	/// Captures the current layout without injecting styles or expanding scrollers.
 	pub(crate) fn checkpoint_screenshot(
 		&self,
-		css: &str,
+		ignore: &[String],
 		full_page: bool,
 		selector: Option<&str>,
 	) -> Result<Vec<u8>> {
-		let shot = self
-			.eval(&stabilization_script(css, true))
-			.and_then(|()| match selector {
-				Some(selector) => self.element_screenshot(selector),
-				None if full_page => self.full_screenshot(),
-				None => self.capture(None),
-			});
-		let restored = self.eval(
-			"(() => { const key = Symbol.for('html-snap:checkpoint-style'); \
-			 window[key]?.remove(); delete window[key]; })()",
+		self.eval("document.fonts?.ready")?;
+		let clip = match selector {
+			Some(selector) => Some(self.element_clip(selector)?),
+			None if full_page => Some(self.document_clip()?),
+			None => None,
+		};
+		if ignore.is_empty() {
+			return self.capture(clip);
+		}
+
+		// Read the regions before capturing so masking never changes the page.
+		let metrics = self.tab.call_method(GetLayoutMetrics(None)).map_err(err)?;
+		let viewport = metrics.css_visual_viewport;
+		let (x, y, width, height) = clip.as_ref().map_or(
+			(
+				viewport.page_x,
+				viewport.page_y,
+				viewport.client_width,
+				viewport.client_height,
+			),
+			|clip| (clip.x, clip.y, clip.width, clip.height),
 		);
-		shot.and_then(|png| restored.map(|()| png))
+		let rectangles = self.eval_string(&format!(
+			"Array.from(document.querySelectorAll({:?}), el => {{ \
+			 const r = el.getBoundingClientRect(); \
+			 return [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY].join(' '); \
+			 }}).join('\\n')",
+			ignore.join(", ")
+		))?;
+		let png = self.capture(clip)?;
+		if rectangles.is_empty() {
+			return Ok(png);
+		}
+
+		let mut image = image::load_from_memory(&png).map_err(err)?.to_rgba8();
+		let (w, h) = image.dimensions();
+		let sx = f64::from(w) / width;
+		let sy = f64::from(h) / height;
+		for rect in rectangles.lines() {
+			let coords: Vec<f64> = rect
+				.split_whitespace()
+				.filter_map(|n| n.parse().ok())
+				.collect();
+			let &[left, top, right, bottom] = coords.as_slice() else {
+				continue;
+			};
+			if left >= right || top >= bottom {
+				continue;
+			}
+			let x0 = ((left - x) * sx).floor().clamp(0.0, f64::from(w)) as u32;
+			let y0 = ((top - y) * sy).floor().clamp(0.0, f64::from(h)) as u32;
+			let x1 = ((right - x) * sx).ceil().clamp(0.0, f64::from(w)) as u32;
+			let y1 = ((bottom - y) * sy).ceil().clamp(0.0, f64::from(h)) as u32;
+			for y in y0..y1 {
+				for x in x0..x1 {
+					image.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+				}
+			}
+		}
+		let mut masked = Cursor::new(Vec::new());
+		image
+			.write_to(&mut masked, image::ImageFormat::Png)
+			.map_err(err)?;
+		Ok(masked.into_inner())
 	}
 
 	/// PNG screenshot of what is on the screen of `device`, where the page is
@@ -1344,26 +1405,16 @@ impl Page {
 	/// Stops animations and waits for the fonts, for a screenshot. `css` is
 	/// added to the page too.
 	pub(crate) fn stabilize(&self, css: &str) -> Result<()> {
-		self.eval(&stabilization_script(css, false))
-	}
-}
-
-fn stabilization_script(css: &str, temporary: bool) -> String {
-	let remember = if temporary {
-		"window[Symbol.for('html-snap:checkpoint-style')] = s;"
-	} else {
-		""
-	};
-	format!(
-		"(async () => {{ \
+		self.eval(&format!(
+			"(async () => {{ \
                const s = document.createElement('style'); \
                s.textContent = {css:?}; \
                document.head.appendChild(s); \
-               {remember} \
                if (document.fonts) await document.fonts.ready; \
              }})()",
-		css = format!("{STABILIZE_CSS} {css}")
-	)
+			css = format!("{STABILIZE_CSS} {css}")
+		))
+	}
 }
 
 #[cfg(test)]

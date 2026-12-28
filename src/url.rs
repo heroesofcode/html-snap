@@ -137,6 +137,14 @@ impl SnapshotOutput {
 			shots: Vec::new(),
 		}
 	}
+
+	fn remove_reverted(&self, mode: UpdateMode) {
+		if crate::html::is_saved(&self.dir, &self.text) {
+			let was_pending = crate::html::is_pending(&self.dir);
+			let _ = crate::html::check_text(&self.dir, &self.text, mode);
+			crate::page::remove_stale(&self.dir, was_pending, mode);
+		}
+	}
 }
 
 pub(crate) fn validate_checkpoints(steps: &[Step]) -> Result<(), String> {
@@ -291,8 +299,10 @@ impl UrlChecker {
 					}
 					let output = checkpoints.get_mut(&index).expect("desktop runs first");
 					if devices.contains(&device) && self.should_capture(output, mode) {
-						let png = page.checkpoint_screenshot(&self.screenshot_css(), full_page, selector)?;
-						output.shots.push((device, Ok(png)));
+						let png = page
+							.checkpoint_screenshot(&self.ignore, full_page, selector)
+							.map_err(|e| crate::Error::Browser(format!("checkpoint {name:?}: {e}")));
+						output.shots.push((device, png));
 					}
 					Ok(())
 				},
@@ -309,7 +319,12 @@ impl UrlChecker {
 		});
 		let (desktop, rendered) = match opened {
 			Ok(opened) => opened,
-			Err(msg) => return UrlCheck::failed(msg),
+			Err(msg) => {
+				for checkpoint in checkpoints.values() {
+					checkpoint.remove_reverted(mode);
+				}
+				return UrlCheck::failed(msg);
+			}
 		};
 
 		let (text, links) = snapshot(url, &rendered, &self.selectors);
@@ -348,10 +363,8 @@ impl UrlChecker {
 				Ok(_) => {}
 				Err(msg) => {
 					// The desktop text matches again: what was pending is stale.
-					if crate::html::is_saved(dir, &output.text) {
-						let was_pending = crate::html::is_pending(dir);
-						let _ = crate::html::check_text(dir, &output.text, mode);
-						crate::page::remove_stale(dir, was_pending, mode);
+					for checkpoint in checkpoints.values().chain([&output]) {
+						checkpoint.remove_reverted(mode);
 					}
 
 					return UrlCheck::failed(format!("{msg} (on {})", device.name()));

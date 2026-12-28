@@ -120,12 +120,16 @@ steps = [{ fill = "@name", with = "Ana \"A\"" }, { click = "#save" }]
 
 /// Whether the check passed, and what it printed.
 fn run(root: &Path, args: &[&str]) -> (bool, String) {
+	run_with_update(root, args, "no")
+}
+
+fn run_with_update(root: &Path, args: &[&str], update: &str) -> (bool, String) {
 	let out = Command::new(env!("CARGO_BIN_EXE_html-snap"))
 		.arg("--root")
 		.arg(root)
 		.arg("test")
 		.args(args)
-		.env("HTML_SNAP_UPDATE", "no")
+		.env("HTML_SNAP_UPDATE", update)
 		.output()
 		.unwrap();
 
@@ -142,6 +146,9 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 	let state = Arc::clone(&revision);
 	let site = server::serve(move |path| {
 		let revision = state.load(Ordering::Relaxed);
+		if path == "/error" {
+			std::thread::sleep(std::time::Duration::from_millis(450));
+		}
 		let (mime, body) = match path {
 			"/error" if revision == 1 => ("text/plain", "Try again"),
 			"/error" => ("text/plain", "Required"),
@@ -157,23 +164,34 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 				"text/html",
 				r#"
 				<meta name="viewport" content="width=device-width, initial-scale=1">
+				<style>@media (max-width: 600px) { #desktop-only { display: none } }</style>
 				<button id="menu">Menu</button><button id="submit">Submit</button><button id="reset">Reset</button>
+				<button id="desktop-only">Desktop</button>
+				<div id="scroller" style="height:20px;overflow:auto"><div style="height:60px"></div></div>
+				<div id="empty" style="width:0;height:0"></div>
 				<p id="state">Ready</p>
 				<div data-testid="message" hidden style="position:absolute;left:32px;top:1200px;width:90px;height:44px">
 					<img src="/badge.svg" alt=""><span></span>
+					<i style="position:absolute;right:0;bottom:0;width:12px;height:10px;background:lime"></i>
 				</div>
 				<script>
 					const state = document.querySelector('#state');
 					const message = document.querySelector('[data-testid=message]');
 					const detail = message.querySelector('span');
 					document.querySelector('#menu').onclick = () => state.textContent = 'Menu open';
-					document.querySelector('#submit').onclick = async () => {
+					let captureChangedPage = false;
+					new MutationObserver(() => captureChangedPage = true).observe(document.head, {childList:true});
+					new MutationObserver(() => captureChangedPage = true).observe(
+						document.querySelector('#scroller'), {attributes:true}
+					);
+					document.querySelector('#submit').onclick = () => setTimeout(async () => {
 						state.textContent = 'Validation';
-						detail.textContent = await (await fetch('/error')).text();
 						message.hidden = false;
-					};
+						detail.textContent = 'Loading';
+						detail.textContent = await (await fetch('/error')).text();
+					}, 900);
 					document.querySelector('#reset').onclick = () => {
-						state.textContent = scrollY === 0 ? 'Done' : 'Page moved';
+						state.textContent = !captureChangedPage && scrollY === 0 ? 'Done' : 'Page changed';
 						message.hidden = true;
 						detail.textContent = '';
 					};
@@ -188,10 +206,10 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 	let config = format!(
 		r##"
 		url = "{site}"
+		ignore = ["[data-testid=message] i"]
 		[[scenario]]
 		name = "flow"
 		page = "/"
-		full-page = false
 		steps = [
 			{{ click = "#menu" }},
 			{{ checkpoint = "menu-open" }},
@@ -229,16 +247,31 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 	assert_eq!(mobile.dimensions(), (180, 88));
 	assert_eq!(desktop.get_pixel(5, 5).0, [255, 0, 0]);
 	assert_eq!(mobile.get_pixel(10, 10).0, [255, 0, 0]);
+	assert_eq!(desktop.get_pixel(85, 40).0, [255, 255, 255]);
+	assert_eq!(mobile.get_pixel(170, 80).0, [255, 255, 255]);
 
 	revision.store(1, Ordering::Relaxed);
-	let (ok, text) = run(root, &["--scenario", "flow", "-d", "desktop"]);
+	let (ok, text) = run_with_update(root, &["--scenario", "flow", "-d", "desktop"], "new");
 	assert!(
 		!ok && text.contains("Try again") && text.contains("0 passed, 1 failed"),
 		"{text}"
 	);
 	assert!(!scenario.join("desktop.diff.png").exists(), "{text}");
+	assert!(validation.join("page.snap.new").exists(), "{text}");
+
+	revision.store(0, Ordering::Relaxed);
+	let mobile_failure = config.replace(
+		"{ checkpoint = \"confirmation\" },",
+		"{ checkpoint = \"confirmation\" }, { click = \"#desktop-only\" },",
+	);
+	std::fs::write(root.join("html-snap.toml"), mobile_failure).unwrap();
+	let (ok, text) = run_with_update(root, &["--scenario", "flow"], "new");
+	assert!(!ok && text.contains("(on mobile)"), "{text}");
+	assert!(!validation.join("page.snap.new").exists(), "{text}");
+	assert!(!validation.join("desktop.diff.png").exists(), "{text}");
 
 	revision.store(2, Ordering::Relaxed);
+	std::fs::write(root.join("html-snap.toml"), &config).unwrap();
 	let (ok, text) = run(root, &["--scenario", "flow", "-d", "desktop", "--visual"]);
 	assert!(!ok && text.contains("visual snapshot mismatch"), "{text}");
 	assert!(validation.join("desktop.diff.png").is_file(), "{text}");
@@ -266,6 +299,27 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 		!root.join("tests/snapshots/_scenario/invalid").exists(),
 		"{text}"
 	);
+
+	let uncapturable = config
+		.replace("\"flow\"", "\"uncapturable\"")
+		.replace("\"@message\"", "\"#empty\"");
+	std::fs::write(root.join("html-snap.toml"), uncapturable).unwrap();
+	let (ok, text) = run(
+		root,
+		&["--scenario", "uncapturable", "-d", "desktop", "--accept"],
+	);
+	assert!(
+		ok && text.contains("checkpoint \"validation\"") && text.contains("no area to capture"),
+		"{text}"
+	);
+	let uncapturable = root.join("tests/snapshots/_scenario/uncapturable");
+	assert!(
+		uncapturable
+			.join("checkpoints/validation/page.snap")
+			.exists(),
+		"{text}"
+	);
+	assert!(uncapturable.join("page.snap").exists(), "{text}");
 }
 
 #[test]
