@@ -262,6 +262,7 @@ fn compare_screenshot(
 			image,
 		})
 	};
+
 	let png = match png {
 		Ok(png) => png,
 		Err(e) => {
@@ -270,6 +271,7 @@ fn compare_screenshot(
 			return (Screenshot::NotTaken(e), change(message, None));
 		}
 	};
+
 	let base = dir.join(device.name());
 
 	match crate::visual::check(&base, &png, &VisualSettings::default(), mode) {
@@ -281,6 +283,7 @@ fn compare_screenshot(
 				// An error: the message says what went wrong.
 				None => None,
 			};
+
 			let message = mismatch.message;
 			// With `Always` a changed screenshot is saved, so an error is a
 			// real one.
@@ -337,6 +340,7 @@ pub fn check_page_with_screenshots(
 		browser_error: None,
 		changes: Vec::new(),
 	};
+
 	let text = check.text.clone().err();
 
 	if check.text.is_ok() && mode != UpdateMode::Always {

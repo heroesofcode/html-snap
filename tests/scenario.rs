@@ -33,6 +33,7 @@ fn site() -> String {
 				 await fetch('/api'); $('.done').textContent = 'Saved ' + name; $('.done').hidden = false; };\
 				 </script>"
 			}
+
 			// The menu takes longer to slide in than the page to settle.
 			"/menu" => {
 				"<meta name=viewport content='width=device-width'>\
@@ -73,6 +74,7 @@ fn site() -> String {
 				 <div style='visibility: hidden'><button onclick=\"d.textContent = 'invisible'\">Menu</button></div>\
 				 <button onclick=\"d.textContent = 'menu'\">Menu</button><p id=a></p><p id=b></p><p id=c></p><p id=d></p>"
 			}
+
 			// Taller than the screen, with a scrollbar, and a menu at its center.
 			"/hover" => {
 				"<style>body { margin: 0; height: 3000px; overflow-y: scroll } \
@@ -156,12 +158,14 @@ fn reuses_login_state_and_serves_scenario_fixtures() {
 						.any(|cookie| cookie.trim() == "test-login=yes")
 			})
 		});
+
 		if path == "/api/login" {
 			return (
 				("200 OK", "text/plain", "Logged in".into()),
 				"Set-Cookie: test-login=yes; Path=/; HttpOnly\r\n",
 			);
 		}
+
 		let answer = match path {
 			"/login" => {
 				login_pages.fetch_add(1, Ordering::Relaxed);
@@ -215,8 +219,10 @@ fn reuses_login_state_and_serves_scenario_fixtures() {
 				("404 Not Found", "text/html", "Unexpected request".into())
 			}
 		};
+
 		(answer, "")
 	});
+
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
 	std::fs::create_dir(root.join("fixtures")).unwrap();
@@ -288,6 +294,7 @@ fn reuses_login_state_and_serves_scenario_fixtures() {
 		)
 		.unwrap()
 	};
+
 	for (name, result) in [
 		("orders", "200 empty live-fallback"),
 		("unavailable", "503 unavailable live-fallback"),
@@ -300,6 +307,7 @@ fn reuses_login_state_and_serves_scenario_fixtures() {
 			"{snap}"
 		);
 	}
+
 	let guest = read("guest");
 	assert!(
 		guest.contains(">Guest</p>") && guest.contains(">anonymous/none</p>"),
@@ -316,6 +324,7 @@ fn serves_an_absolute_api_fixture_from_a_local_file_scenario() {
 		received.fetch_add(1, Ordering::Relaxed);
 		("500 Server Error", "text/plain", "live API".into())
 	});
+
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
 	std::fs::write(root.join("body.txt"), "fixture response").unwrap();
@@ -363,9 +372,11 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 	let state = Arc::clone(&revision);
 	let site = server::serve(move |path| {
 		let revision = state.load(Ordering::Relaxed);
+
 		if path == "/error" {
 			std::thread::sleep(std::time::Duration::from_millis(450));
 		}
+
 		let (mime, body) = match path {
 			"/error" if revision == 1 => ("text/plain", "Try again"),
 			"/error" => ("text/plain", "Required"),
@@ -416,8 +427,10 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 			"#,
 			),
 		};
+
 		("200 OK", mime, body.to_owned())
 	});
+
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
 	let config = format!(
@@ -454,6 +467,7 @@ fn checks_intermediate_states_and_crops_a_checkpoint_to_its_element() {
 		assert!(snap.contains(state), "{snap}");
 		assert!(!snap.contains("caret-color: transparent"), "{snap}");
 	}
+
 	let desktop = image::open(validation.join("desktop.png"))
 		.unwrap()
 		.to_rgb8();
@@ -551,6 +565,7 @@ fn checks_the_page_after_the_steps() {
 		)
 		.unwrap();
 	};
+
 	config("");
 
 	let (ok, text) = run(root, &["--accept"]);
@@ -638,6 +653,7 @@ fn hovers_and_presses_keys() {
 		)
 		.unwrap();
 	};
+
 	let snap = || {
 		let dir = html_snap::scenario_snapshot_dir("keys", &root.join("tests/snapshots"));
 
@@ -739,6 +755,7 @@ fn finds_elements_by_their_text_and_label() {
 	assert!(ok, "{text}");
 	let dir = html_snap::scenario_snapshot_dir("copies", &root.join("tests/snapshots"));
 	let snap = std::fs::read_to_string(dir.join("page.snap")).unwrap();
+
 	for out in ["first field", "contents", ">open<", ">menu<"] {
 		assert!(snap.contains(out), "{out}: {snap}");
 	}
@@ -905,6 +922,7 @@ fn checks_files_of_the_project() {
 			&format!("[[scenario]]\nname = 'go'\npage = '{page}'\nsteps = [{{ click = 'button' }}]\n"),
 		);
 	};
+
 	scenario("/site/");
 
 	let (ok, text) = run(root, &["--accept", "-d", "desktop"]);
@@ -991,6 +1009,7 @@ fn blocks_other_sites() {
 
 		("200 OK", "text/javascript", "other = 'reached'".to_string())
 	});
+
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
 	let ws = api.replace("http:", "ws:");
@@ -1119,6 +1138,7 @@ fn screenshots_are_as_wide_as_the_screen() {
 
 		std::fs::read(dir.join(file)).unwrap()
 	};
+
 	let shot = |name: &str, file: &str| {
 		image::load_from_memory(&read(name, file))
 			.unwrap()
@@ -1140,6 +1160,7 @@ fn screenshots_are_as_wide_as_the_screen() {
 
 		let screen = shot("screen", file);
 		assert_eq!(screen.dimensions(), (width, height), "{file}");
+
 		for (x, y) in [(width / 2, 100), (width / 2, height - 5)] {
 			assert_eq!(screen.get_pixel(x, y).0, [0, 0, 255], "{file}");
 		}
@@ -1168,6 +1189,7 @@ fn screenshots_are_as_wide_as_the_screen() {
 			let image = shot(name, file);
 			let css = image.height() / scale;
 			assert!((3000..3050).contains(&css), "{file} {name}: {css}");
+
 			for y in [5, image.height() - 5] {
 				assert_eq!(
 					image.get_pixel(width / 2, y).0,
@@ -1182,6 +1204,7 @@ fn screenshots_are_as_wide_as_the_screen() {
 			let boxed = shot(name, file);
 			let css = boxed.height() / scale;
 			assert!((2050..2060).contains(&css), "{file} {name}: {css}");
+
 			for y in [10, boxed.height() - 10] {
 				assert_eq!(boxed.get_pixel(width / 2, y).0, [0, 255, 0], "{file}");
 				assert_eq!(boxed.get_pixel(5, y).0, [0, 0, 255], "{file}");

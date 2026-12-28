@@ -96,6 +96,7 @@ impl Fixture {
 				value: self.method.clone(),
 			});
 		}
+
 		Fetch::FulfillRequest {
 			request_id,
 			response_code: 204,
@@ -117,6 +118,7 @@ pub(crate) fn response<'a>(
 	let preflight = preflight_method(request);
 	let method = preflight.unwrap_or(&request.method);
 	let fixture = fixtures.find(|fixture| fixture.matches(method, url, site))?;
+
 	Some(if preflight.is_some() {
 		fixture.preflight(request_id)
 	} else {
@@ -128,6 +130,7 @@ fn preflight_method(request: &Network::Request) -> Option<&str> {
 	if request.method != "OPTIONS" {
 		return None;
 	}
+
 	let headers = request.headers.0.as_ref()?.as_object()?;
 	let header = |name: &str| {
 		headers
@@ -135,6 +138,7 @@ fn preflight_method(request: &Network::Request) -> Option<&str> {
 			.find(|(key, _)| key.eq_ignore_ascii_case(name))
 			.and_then(|(_, value)| value.as_str())
 	};
+
 	header("Origin")?;
 	header("Access-Control-Request-Method")
 }
@@ -143,6 +147,7 @@ impl FixtureConfig {
 	fn target(&self) -> Result<Target> {
 		if self.path.starts_with('/') && !self.path.starts_with("//") && !self.path.contains('\\') {
 			let url = Url::parse(&format!("http://fixture.invalid{}", self.path))?;
+
 			if url.fragment().is_none() {
 				return Ok(Target::Site {
 					path: url.path().into(),
@@ -157,17 +162,21 @@ impl FixtureConfig {
 		{
 			return Ok(Target::Absolute(url));
 		}
+
 		bail!("fixture path must be a site path or HTTP(S) URL without a fragment");
 	}
 
 	fn validate(&self) -> Result<Target> {
 		let target = self.target()?;
+
 		if !token(&self.method) || self.method.bytes().any(|b| b.is_ascii_lowercase()) {
 			bail!("fixture method must be an uppercase HTTP method");
 		}
+
 		if !(200..=599).contains(&self.status) {
 			bail!("fixture status must be between 200 and 599");
 		}
+
 		if let Some(file) = &self.file {
 			if !file
 				.components()
@@ -176,29 +185,36 @@ impl FixtureConfig {
 			{
 				bail!("fixture file must be relative to the project root");
 			}
+
 			if matches!(self.status, 204 | 205 | 304) {
 				bail!("fixture status {} cannot have a body", self.status);
 			}
 		}
+
 		let mut names = HashSet::new();
+
 		for (name, value) in &self.headers {
 			if !token(name) || !header_value(value) || !names.insert(name.to_ascii_lowercase()) {
 				bail!("invalid or duplicate fixture header {name:?}");
 			}
+
 			if name.eq_ignore_ascii_case("content-type") {
 				bail!("use content-type to set the fixture media type");
 			}
+
 			if name.eq_ignore_ascii_case("content-length")
 				|| name.eq_ignore_ascii_case("transfer-encoding")
 			{
 				bail!("fixture header {name:?} is managed by the browser");
 			}
 		}
+
 		if let Some(value) = &self.content_type
 			&& (value.is_empty() || !header_value(value))
 		{
 			bail!("invalid fixture content-type");
 		}
+
 		Ok(target)
 	}
 
@@ -208,10 +224,13 @@ impl FixtureConfig {
 			.as_ref()
 			.map(|file| -> Result<_> {
 				let path = root.join(file).canonicalize()?;
+
 				if !path.starts_with(root) || !path.is_file() {
 					bail!("fixture file must be a regular file inside the project root");
 				}
+
 				let bytes = std::fs::read(path)?;
+
 				Ok(base64::prelude::BASE64_STANDARD.encode(bytes))
 			})
 			.transpose()
@@ -235,6 +254,7 @@ impl FixtureConfig {
 				value: content_type.into(),
 			});
 		}
+
 		Ok(Fixture {
 			target: self.target()?,
 			method: self.method.clone(),
@@ -247,6 +267,7 @@ impl FixtureConfig {
 
 pub(super) fn validate(configs: &[FixtureConfig]) -> Result<()> {
 	let mut seen = HashSet::new();
+
 	for config in configs {
 		let target = config
 			.validate()
@@ -255,6 +276,7 @@ pub(super) fn validate(configs: &[FixtureConfig]) -> Result<()> {
 			bail!("duplicate fixture {} {:?}", config.method, config.path);
 		}
 	}
+
 	Ok(())
 }
 
@@ -262,6 +284,7 @@ pub(super) fn load(root: &Path, configs: &[FixtureConfig]) -> Result<Vec<Fixture
 	if configs.is_empty() {
 		return Ok(Vec::new());
 	}
+
 	let root = root.canonicalize()?;
 	configs
 		.iter()

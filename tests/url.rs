@@ -140,6 +140,7 @@ fn checks_rendered_pages() {
 		assert!(check(path, &[], UpdateMode::Always).passed(), "{path}");
 		assert!(check(path, &[], UpdateMode::No).passed(), "{path}");
 	}
+
 	assert!(read(&snaps.join("_url/missing/page.snap")).contains("status: 404\n"));
 }
 

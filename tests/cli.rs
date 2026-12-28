@@ -153,6 +153,7 @@ fn visual_checks_urls_and_scenarios_with_matching_text() {
 			} else {
 				"red"
 			};
+
 			(
 				"200 OK",
 				"image/svg+xml",
@@ -167,6 +168,7 @@ fn visual_checks_urls_and_scenarios_with_matching_text() {
 			"<img src='/image.svg' alt='Sample'>".into(),
 		),
 	});
+
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();
 	std::fs::write(
@@ -185,6 +187,7 @@ fn visual_checks_urls_and_scenarios_with_matching_text() {
 
 	let (ok, text) = run(&["--visual"]);
 	assert!(!ok && text.contains("0 passed, 2 failed"), "{text}");
+
 	for folder in ["_url", "_scenario/image"] {
 		let snapshot = root.join("tests/snapshots").join(folder);
 		assert!(snapshot.join("desktop.diff.png").is_file(), "{text}");
@@ -204,6 +207,7 @@ fn report_shows_what_changed_and_is_not_a_page() {
 		cmd.env("CHROME", &html);
 		run_test(cmd)
 	};
+
 	let read = || std::fs::read_to_string(root.join("out/report.html")).unwrap();
 
 	let (ok, text) = run(&["--accept"]);

@@ -73,6 +73,7 @@ pub fn check_scenarios(
 	} else {
 		file_scenarios(root, &[], &config)?
 	};
+
 	let checker = checker(root, &config, &[])?;
 
 	Ok(
@@ -204,6 +205,7 @@ fn page(root: &Path, start: &Url, path: &str, description: &str, local: bool) ->
 	if url.origin() != start.origin() {
 		anyhow::bail!("`page` of {description} must be a path: {path}");
 	}
+
 	// The server redirects `/blog` to `/blog/`.
 	if local
 		&& server::find_file(root, url.path()).is_none()
@@ -214,5 +216,6 @@ fn page(root: &Path, start: &Url, path: &str, description: &str, local: bool) ->
 			url.path()
 		);
 	}
+
 	Ok(url)
 }

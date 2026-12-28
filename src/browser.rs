@@ -212,10 +212,13 @@ const MAX_HEIGHT: f64 = 16_384.0;
 
 /// How long a page served at a URL may take to load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// How long an element of a scenario may take to appear.
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// How long a loaded page may take to stop changing.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// A page with no request and no change for this long is ready.
 const QUIET: Duration = Duration::from_millis(500);
 
@@ -470,6 +473,7 @@ fn mobile_ua_metadata() -> Emulation::UserAgentMetadata {
 		brand: brand.to_string(),
 		version: version.to_string(),
 	};
+
 	Emulation::UserAgentMetadata {
 		brands: Some(vec![
 			brand("Chromium", "131"),
@@ -592,10 +596,12 @@ impl Browser {
 		if let Some(transport) = transport.as_ref() {
 			return Ok(Arc::clone(transport));
 		}
+
 		let ws = Url::parse(&self.inner.get_ws_url()).map_err(err)?;
 		let connection =
 			Arc::new(Transport::new(ws, None, Duration::from_secs(600), None).map_err(err)?);
 		*transport = Some(Arc::clone(&connection));
+
 		Ok(connection)
 	}
 
@@ -606,6 +612,7 @@ impl Browser {
 			requests: Arc::default(),
 			hovering: Mutex::default(),
 		};
+
 		page.emulate(device)?;
 		page.load(url)?;
 
@@ -633,13 +640,16 @@ impl Browser {
 			requests: Arc::default(),
 			hovering: Mutex::default(),
 		};
+
 		page.emulate(device)?;
 		let bootstrap = state.filter(|state| state.storage != "[[],[]]").map(|_| {
 			url
 				.join("/.html-snap-session")
 				.expect("an HTTP origin can join a path")
 		});
+
 		page.enter(world, url, fixtures, bootstrap.clone())?;
+
 		if let Some(state) = state {
 			if !state.cookies.is_empty() {
 				self
@@ -650,10 +660,12 @@ impl Browser {
 					})
 					.map_err(|_| err("could not restore session cookies"))?;
 			}
+
 			if let Some(bootstrap) = bootstrap.as_ref() {
 				page.restore_web_storage(&state.storage, bootstrap)?;
 			}
 		}
+
 		page.load_rendered(url.as_str())?;
 		page.location()?;
 
@@ -725,11 +737,13 @@ impl Page {
 		}
 
 		let offline = world.offline;
+
 		if offline {
 			run_first(format!("{POLICY_JS}({OFFLINE_POLICY:?})"))?;
 		}
 
 		let has_fixtures = !world.fixtures.is_empty() || !fixtures.is_empty();
+
 		if has_fixtures {
 			tab
 				.call_method(Network::SetBypassServiceWorker { bypass: true })
@@ -740,6 +754,7 @@ impl Page {
 				})
 				.map_err(err)?;
 		}
+
 		if offline || has_fixtures || bootstrap.is_some() {
 			let site = url.origin();
 			let global = Arc::clone(&world.fixtures);
@@ -765,6 +780,7 @@ impl Page {
 							let Some(mut headers) = params.response_headers else {
 								return fail(params.request_id);
 							};
+
 							headers.push(offline_header());
 							let sent = transport.call_method_on_target(
 								session,
@@ -792,15 +808,18 @@ impl Page {
 								RequestPausedDecision::Continue(None)
 							};
 						};
+
 						if offline && matches!(url.scheme(), "http" | "https") && url.origin() != site {
 							return fail(params.request_id);
 						}
+
 						if bootstrap.as_ref() == Some(&url)
 							&& params.resource_Type == Network::ResourceType::Document
 							&& !bootstrapped.swap(true, Ordering::Relaxed)
 						{
 							return RequestPausedDecision::Fulfill(session_document(params.request_id));
 						}
+
 						if let Some(mut response) = fixtures::response(
 							fixtures.iter().chain(global.iter()),
 							&params.request,
@@ -815,8 +834,10 @@ impl Page {
 									.get_or_insert_default()
 									.push(offline_header());
 							}
+
 							return RequestPausedDecision::Fulfill(response);
 						}
+
 						RequestPausedDecision::Continue(None)
 					},
 				))
@@ -827,8 +848,10 @@ impl Page {
 				resource_Type: resource_type,
 				request_stage: Some(stage),
 			};
+
 			// The scripts of workers are of one of these types.
 			let mut patterns = vec![pattern(Fetch::RequestStage::Request, None)];
+
 			if offline {
 				patterns.push(pattern(
 					Fetch::RequestStage::Response,
@@ -839,6 +862,7 @@ impl Page {
 					Some(Network::ResourceType::Other),
 				));
 			}
+
 			tab.enable_fetch(Some(&patterns), None).map_err(err)?;
 		}
 
@@ -847,9 +871,11 @@ impl Page {
 
 	pub(crate) fn session_state(&self, browser: &Browser, site: &Url) -> Result<SessionState> {
 		let final_url = Url::parse(&self.location()?).map_err(err)?;
+
 		if final_url.origin() != site.origin() {
 			return Err(err("session setup must finish on the scenario site"));
 		}
+
 		let host = site.host_str().unwrap_or_default();
 		let browser_context_id = self
 			.tab
@@ -870,6 +896,7 @@ impl Page {
 							.strip_suffix(domain)
 							.is_some_and(|prefix| prefix.ends_with('.'))
 				});
+
 				let domain_cookie = domain.is_some();
 				(belongs && !cookie.partition_key_opaque.unwrap_or(false)).then(|| Network::CookieParam {
 					name: cookie.name,
@@ -920,6 +947,7 @@ impl Page {
 		if restored != "ok" {
 			return Err(err("could not open the session storage document"));
 		}
+
 		Ok(())
 	}
 
@@ -1086,6 +1114,7 @@ impl Page {
 						.wait_visible(selector, true)
 						.map_err(|e| Error::Browser(format!("{selector:?}: {e}")))
 				});
+
 				visible
 					.and_then(|()| self.settle())
 					.and_then(|()| self.location())
@@ -1096,6 +1125,7 @@ impl Page {
 					.and_then(|()| self.settle())
 					.and_then(|()| self.location().map(|_| ()))
 			};
+
 			result.map_err(|e| Error::Browser(format!("step {} ({step}): {e}", i + 1)))?;
 		}
 
@@ -1308,6 +1338,7 @@ impl Page {
 
 	fn document_clip(&self) -> Result<Viewport> {
 		let (width, height) = self.content_size()?;
+
 		Ok(Viewport {
 			x: 0.0,
 			y: 0.0,
@@ -1356,6 +1387,7 @@ impl Page {
 			None if full_page => Some(self.document_clip()?),
 			None => None,
 		};
+
 		if ignore.is_empty() {
 			return self.capture(clip);
 		}
@@ -1380,6 +1412,7 @@ impl Page {
 			ignore.join(", ")
 		))?;
 		let png = self.capture(clip)?;
+
 		if rectangles.is_empty() {
 			return Ok(png);
 		}
@@ -1388,6 +1421,7 @@ impl Page {
 		let (w, h) = image.dimensions();
 		let sx = f64::from(w) / width;
 		let sy = f64::from(h) / height;
+
 		for rect in rectangles.lines() {
 			let coords: Vec<f64> = rect
 				.split_whitespace()
@@ -1396,19 +1430,23 @@ impl Page {
 			let &[left, top, right, bottom] = coords.as_slice() else {
 				continue;
 			};
+
 			if left >= right || top >= bottom {
 				continue;
 			}
+
 			let x0 = ((left - x) * sx).floor().clamp(0.0, f64::from(w)) as u32;
 			let y0 = ((top - y) * sy).floor().clamp(0.0, f64::from(h)) as u32;
 			let x1 = ((right - x) * sx).ceil().clamp(0.0, f64::from(w)) as u32;
 			let y1 = ((bottom - y) * sy).ceil().clamp(0.0, f64::from(h)) as u32;
+
 			for y in y0..y1 {
 				for x in x0..x1 {
 					image.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
 				}
 			}
 		}
+
 		let mut masked = Cursor::new(Vec::new());
 		image
 			.write_to(&mut masked, image::ImageFormat::Png)
@@ -1428,6 +1466,7 @@ impl Page {
 
 			self.tab.call_method(metrics).map(|_| ()).map_err(err)
 		};
+
 		let (mut height, mut last) = (screen, screen);
 
 		// How much an area grows with the screen is only known after the first time.
@@ -1536,6 +1575,7 @@ impl Page {
 		else {
 			return Ok(Vec::new());
 		};
+
 		let properties = self
 			.tab
 			.call_method(Runtime::GetProperties {

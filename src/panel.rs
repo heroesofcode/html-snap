@@ -218,6 +218,7 @@ mod tests {
 			*panel.get_pixel(mid + 39, header + 29),
 			Rgba([0, 0, 0, 255])
 		);
+
 		for y in 0..30 {
 			for x in 0..40 {
 				assert_ne!(*panel.get_pixel(mid + x, header + y), BOX);

@@ -144,6 +144,7 @@ impl SessionConfig {
 		{
 			bail!("session {name:?} cannot contain checkpoints");
 		}
+
 		Ok(steps)
 	}
 }
@@ -207,6 +208,7 @@ impl Config {
 		let Some(value) = &self.date else {
 			return Ok(None);
 		};
+
 		let date = match value {
 			Value::Datetime(date) => Some(*date),
 			Value::String(text) => text.parse().ok(),
@@ -228,6 +230,7 @@ impl Config {
 			if name.trim().is_empty() || !setup.page.starts_with('/') {
 				bail!("session {name:?} needs a name and a page starting with /");
 			}
+
 			setup.steps(name)?;
 		}
 
@@ -402,6 +405,7 @@ mod tests {
 		let scenario = |name: &str, page: &str, step: &str| {
 			format!("[[scenario]]\nname = '{name}'\npage = '{page}'\nsteps = [{step}]\n")
 		};
+
 		let ok = scenario("a", "/", "{ click = 'a' }");
 		assert!(Config::parse(&ok).is_ok());
 

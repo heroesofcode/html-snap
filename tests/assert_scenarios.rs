@@ -19,6 +19,7 @@ fn checks_the_scenarios_of_the_project() {
 		)
 		.unwrap();
 	};
+
 	let check = |mode| {
 		check_scenarios(root, &snapshots, &[Device::Desktop], mode)
 			.unwrap()
