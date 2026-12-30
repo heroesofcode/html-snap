@@ -15,6 +15,7 @@ jobs:
     permissions:
       actions: write
       checks: read
+      contents: read
     steps:
       - name: Retry
         env:
@@ -22,6 +23,9 @@ jobs:
           REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
@@ -36,4 +40,9 @@ jobs:
               exit 0
             fi
           done
+          latest=$(gh api "repos/$HEAD_REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha) || latest=
+          if [ "$latest" != "$HEAD_SHA" ]; then
+            echo "$HEAD_BRANCH has moved on from $HEAD_SHA"
+            exit 0
+          fi
           gh run rerun "$RUN" --failed --repo "$REPO"
