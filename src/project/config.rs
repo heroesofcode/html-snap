@@ -55,6 +55,8 @@ pub(crate) struct Scenario {
 	/// Whether the screenshots are of the whole page or only of the screen.
 	#[serde(default = "yes")]
 	pub(crate) full_page: bool,
+	/// The time it always is in this scenario, instead of [`Config::date`].
+	date: Option<Value>,
 	pub(super) session: Option<String>,
 	#[serde(default)]
 	pub(super) fixtures: Vec<FixtureConfig>,
@@ -133,6 +135,11 @@ impl Scenario {
 	pub(crate) fn steps(&self) -> Result<Vec<Step>> {
 		steps(&self.steps, &format!("scenario {:?}", self.name))
 	}
+
+	/// Its own `date`, in milliseconds since 1970.
+	pub(super) fn date(&self) -> Result<Option<i64>> {
+		date(self.date.as_ref()).with_context(|| format!("scenario {:?}", self.name))
+	}
 }
 
 impl SessionConfig {
@@ -203,22 +210,9 @@ impl Config {
 		}
 	}
 
-	/// `date` in milliseconds since 1970. With no offset, it is in UTC.
+	/// `date` in milliseconds since 1970.
 	pub(crate) fn date(&self) -> Result<Option<i64>> {
-		let Some(value) = &self.date else {
-			return Ok(None);
-		};
-
-		let date = match value {
-			Value::Datetime(date) => Some(*date),
-			Value::String(text) => text.parse().ok(),
-			_ => None,
-		};
-
-		date
-			.and_then(|date| millis(&date))
-			.map(Some)
-			.with_context(|| format!("`date` must be like \"2026-06-10T12:00:00Z\", not {value}"))
+		date(self.date.as_ref())
 	}
 
 	fn parse(text: &str) -> Result<Self> {
@@ -244,6 +238,7 @@ impl Config {
 
 		for scenario in &config.scenarios {
 			scenario.steps()?;
+			scenario.date()?;
 			fixtures::validate(&scenario.fixtures)
 				.with_context(|| format!("scenario {:?}", scenario.name))?;
 			if let Some(session) = &scenario.session
@@ -272,6 +267,24 @@ impl Config {
 
 		Ok(config)
 	}
+}
+
+/// A `date` in milliseconds since 1970. With no offset, it is in UTC.
+fn date(value: Option<&Value>) -> Result<Option<i64>> {
+	let Some(value) = value else {
+		return Ok(None);
+	};
+
+	let date = match value {
+		Value::Datetime(date) => Some(*date),
+		Value::String(text) => text.parse().ok(),
+		_ => None,
+	};
+
+	date
+		.and_then(|date| millis(&date))
+		.map(Some)
+		.with_context(|| format!("`date` must be like \"2026-06-10T12:00:00Z\", not {value}"))
 }
 
 /// Milliseconds from 1970 to `date`, `None` if it is only a time.
@@ -345,6 +358,25 @@ mod tests {
 		for value in ["'today'", "'12:00:00'", "2026", "'2026-02-30'"] {
 			assert!(date(value).is_err(), "{value}");
 		}
+	}
+
+	#[test]
+	fn a_scenario_can_have_its_own_date() {
+		let scenario = |more: &str| {
+			Config::parse(&format!(
+				"date = '2026-06-10'\n[[scenario]]\nname = 'a'\npage = '/'\nsteps = []\n{more}"
+			))
+		};
+		let date = |more: &str| scenario(more).unwrap().scenarios[0].date().unwrap();
+
+		assert_eq!(date(""), None);
+		assert_eq!(date("date = '1970-01-02'"), Some(86_400_000));
+
+		let err = format!("{:#}", scenario("date = 'today'").unwrap_err());
+		assert!(
+			err.contains("scenario \"a\"") && err.contains("`date`"),
+			"{err}"
+		);
 	}
 
 	#[test]

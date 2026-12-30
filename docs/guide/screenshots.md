@@ -27,6 +27,8 @@ cargo html-snap test --visual           # check text and pixels
 
 `--visual` requires a Chromium-based browser. Use the same OS, browser version and fonts when saving and checking baselines. Select a single device with `-d desktop` or `-d mobile`.
 
+A page that shows today's date would fail every day: set [`date`](/guide/scenarios#the-same-every-day) in `html-snap.toml` to stop its clock.
+
 ## Example
 
 A landing page on desktop and mobile, from [`examples/website`](https://github.com/heroesofcode/html-snap/tree/main/examples/website):

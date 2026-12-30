@@ -176,11 +176,19 @@ impl Session {
 	}
 }
 
+/// What a scenario of `html-snap.toml` has besides its steps.
+#[derive(Default)]
+pub(crate) struct ScenarioSetup<'a> {
+	pub(crate) session: Option<&'a Session>,
+	pub(crate) fixtures: Arc<[Fixture]>,
+	/// The time it always is, instead of the one of the checker.
+	pub(crate) date: Option<i64>,
+}
+
 struct ScenarioRun<'a> {
 	steps: &'a [Step],
 	full_page: bool,
-	session: Option<&'a Session>,
-	fixtures: Arc<[Fixture]>,
+	setup: ScenarioSetup<'a>,
 }
 
 struct SnapshotOutput {
@@ -308,8 +316,7 @@ impl UrlChecker {
 				let run = ScenarioRun {
 					steps: &[],
 					full_page: true,
-					session: None,
-					fixtures: Arc::default(),
+					setup: ScenarioSetup::default(),
 				};
 
 				self.check_steps(&parsed, run, &dir, devices, mode)
@@ -328,7 +335,7 @@ impl UrlChecker {
 		devices: &[Device],
 		mode: UpdateMode,
 	) -> PageCheck {
-		self.check_configured_scenario(scenario, snapshots, devices, mode, None, Arc::default())
+		self.check_configured_scenario(scenario, snapshots, devices, mode, ScenarioSetup::default())
 	}
 
 	pub(crate) fn check_configured_scenario(
@@ -337,8 +344,7 @@ impl UrlChecker {
 		snapshots: &Path,
 		devices: &[Device],
 		mode: UpdateMode,
-		session: Option<&Session>,
-		fixtures: Arc<[Fixture]>,
+		setup: ScenarioSetup<'_>,
 	) -> PageCheck {
 		if let Err(msg) = validate_checkpoints(&scenario.steps) {
 			return UrlCheck::failed(format!("scenario {:?}: {msg}", scenario.name)).page;
@@ -352,8 +358,7 @@ impl UrlChecker {
 				ScenarioRun {
 					steps: &scenario.steps,
 					full_page: scenario.full_page,
-					session,
-					fixtures,
+					setup,
 				},
 				&dir,
 				devices,
@@ -375,9 +380,17 @@ impl UrlChecker {
 		let ScenarioRun {
 			steps,
 			full_page,
-			session,
-			fixtures,
+			setup: ScenarioSetup {
+				session,
+				fixtures,
+				date,
+			},
 		} = run;
+		// The login of a session is shared, so it keeps the date of the checker.
+		let world = World {
+			date: date.or(self.world.date),
+			..self.world.clone()
+		};
 		let browser = match self.browser() {
 			Ok(browser) => browser,
 			Err(msg) => return UrlCheck::failed(msg),
@@ -389,7 +402,7 @@ impl UrlChecker {
 				.map(|session| session.state(&browser, device, &self.world))
 				.transpose()?;
 			let page = browser
-				.open_configured(url, device, &self.world, Arc::clone(&fixtures), state)
+				.open_configured(url, device, &world, Arc::clone(&fixtures), state)
 				.map_err(|e| format!("html-snap: could not open {url}: {e}"))?;
 			page
 				.run(steps, |index, name, selector| {

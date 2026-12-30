@@ -217,5 +217,16 @@ ignore = ["#version"]
 | `offline` | `true` to block the requests to any other site: APIs, fonts, scripts. An API at another port is another site |
 | `ignore` | Elements to leave out of the snapshots, [as `--ignore`](/guide/urls#what-changes-every-time) |
 
-- They apply to scenarios and to pages [served at a URL](/guide/urls), not to the `.html` files checked without a scenario.
+- They apply to scenarios and to pages [served at a URL](/guide/urls). For the `.html` files checked without a scenario, only `date` applies, in their screenshots: their text snapshot is of the file, before any JavaScript.
+- A scenario can have its own `date`, for a screen that only shows on some days:
+
+  ```toml
+  [[scenario]]
+  name = "home-christmas"
+  page = "/index.html"
+  date = "2026-12-25T12:00:00Z"
+  steps = [{ wait-for = ".christmas" }]
+  ```
+
+  The steps of its [session](#reuse-a-login-session) keep the `date` at the top.
 - With `date` the clock is stopped, but timers still run. Code that waits for the clock to move, such as `debounce` of lodash, never finishes waiting. Web workers see the real time.

@@ -308,7 +308,8 @@ fn compare_screenshot(
 /// since reverted are removed then, so a stale one is not accepted; others
 /// pending (skipped in a review) are kept.
 ///
-/// `html_path` is relative to `root`.
+/// `html_path` is relative to `root`. With `date` in the `html-snap.toml` of
+/// `root`, that is the time in the screenshots.
 pub fn check_page(
 	root: &Path,
 	html_path: &Path,
@@ -368,12 +369,17 @@ pub fn check_page_with_screenshots(
 	};
 
 	let file = root.join(html_path);
+	let date = crate::project::Config::read(root)
+		.and_then(|config| config.date())
+		.map_err(|e| format!("{e:#}"));
 
 	let shots = devices
 		.iter()
 		.map(|&device| {
-			let png = file_url(&file)
-				.and_then(|url| browser.open_on(&url, device))
+			let png = date
+				.clone()
+				.map_err(crate::Error::Browser)
+				.and_then(|date| browser.open_on(&file_url(&file)?, device, date))
 				.and_then(|page| page.full_screenshot());
 
 			(device, png)
@@ -462,7 +468,7 @@ pub fn check_page_screenshot(
 
 fn render(file: &Path, device: Device) -> crate::Result<Vec<u8>> {
 	let browser = shared_browser()?;
-	let page = browser.open_on(&file_url(file)?, device)?;
+	let page = browser.open_on(&file_url(file)?, device, None)?;
 
 	page.full_screenshot()
 }
