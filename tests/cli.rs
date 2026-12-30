@@ -95,6 +95,38 @@ fn visual_requires_a_browser_even_when_text_matches() {
 
 #[test]
 #[ignore = "needs a browser"]
+fn the_date_applies_to_the_screenshots_of_files() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(
+		root.join("page.html"),
+		"<body><script>document.body.style.background = \
+		 new Date().toISOString().startsWith('2001-02-03') ? 'red' : 'blue'</script>",
+	)
+	.unwrap();
+	let date = |day: &str| {
+		std::fs::write(root.join("html-snap.toml"), format!("date = '{day}'\n")).unwrap();
+	};
+	let run = |args: &[&str]| run_test(test_command(root, args, "no"));
+
+	date("2001-02-03");
+	let (ok, text) = run(&["--visual", "--accept"]);
+	assert!(ok, "{text}");
+	let png = root.join("tests/snapshots/page.html/desktop.png");
+	let image = image::open(png).unwrap().to_rgb8();
+	assert_eq!(image.get_pixel(5, 5), &Rgb([255, 0, 0]));
+
+	// Also with the page given by its path.
+	let (ok, text) = run(&["--visual", "page.html"]);
+	assert!(ok, "{text}");
+
+	date("2001-02-04");
+	let (ok, text) = run(&["--visual"]);
+	assert!(!ok && text.contains("visual snapshot mismatch"), "{text}");
+}
+
+#[test]
+#[ignore = "needs a browser"]
 fn visual_fails_when_only_an_image_changes() {
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path();

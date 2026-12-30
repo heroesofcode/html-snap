@@ -55,6 +55,8 @@ pub(crate) struct Scenario {
 	/// Whether the screenshots are of the whole page or only of the screen.
 	#[serde(default = "yes")]
 	pub(crate) full_page: bool,
+	/// The time it always is in this scenario, instead of [`Config::date`].
+	date: Option<Value>,
 	pub(super) session: Option<String>,
 	#[serde(default)]
 	pub(super) fixtures: Vec<FixtureConfig>,
@@ -133,6 +135,11 @@ impl Scenario {
 	pub(crate) fn steps(&self) -> Result<Vec<Step>> {
 		steps(&self.steps, &format!("scenario {:?}", self.name))
 	}
+
+	/// Its own `date`, in milliseconds since 1970.
+	pub(super) fn date(&self) -> Result<Option<i64>> {
+		date(self.date.as_ref()).with_context(|| format!("scenario {:?}", self.name))
+	}
 }
 
 impl SessionConfig {
@@ -194,31 +201,20 @@ fn steps(configs: &[StepConfig], description: &str) -> Result<Vec<Step>> {
 impl Config {
 	/// The file in `root`, or the defaults if there is none.
 	pub fn read(root: &Path) -> Result<Self> {
-		let path = root.join(FILE);
-
-		match std::fs::read_to_string(&path) {
-			Ok(text) => Self::parse(&text).with_context(|| format!("invalid {}", path.display())),
-			Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-			Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
-		}
+		read(root, Self::parse)
 	}
 
-	/// `date` in milliseconds since 1970. With no offset, it is in UTC.
+	/// Only the `date` of the file in `root`: a mistake in a scenario is no
+	/// reason to fail a page checked without one.
+	pub(crate) fn read_date(root: &Path) -> Result<Option<i64>> {
+		read(root, |text| {
+			date(toml::from_str::<toml::Table>(text)?.get("date"))
+		})
+	}
+
+	/// `date` in milliseconds since 1970.
 	pub(crate) fn date(&self) -> Result<Option<i64>> {
-		let Some(value) = &self.date else {
-			return Ok(None);
-		};
-
-		let date = match value {
-			Value::Datetime(date) => Some(*date),
-			Value::String(text) => text.parse().ok(),
-			_ => None,
-		};
-
-		date
-			.and_then(|date| millis(&date))
-			.map(Some)
-			.with_context(|| format!("`date` must be like \"2026-06-10T12:00:00Z\", not {value}"))
+		date(self.date.as_ref())
 	}
 
 	fn parse(text: &str) -> Result<Self> {
@@ -244,6 +240,7 @@ impl Config {
 
 		for scenario in &config.scenarios {
 			scenario.steps()?;
+			scenario.date()?;
 			fixtures::validate(&scenario.fixtures)
 				.with_context(|| format!("scenario {:?}", scenario.name))?;
 			if let Some(session) = &scenario.session
@@ -272,6 +269,35 @@ impl Config {
 
 		Ok(config)
 	}
+}
+
+/// What `parse` makes of the file in `root`, or the default if there is none.
+fn read<T: Default>(root: &Path, parse: impl FnOnce(&str) -> Result<T>) -> Result<T> {
+	let path = root.join(FILE);
+
+	match std::fs::read_to_string(&path) {
+		Ok(text) => parse(&text).with_context(|| format!("invalid {}", path.display())),
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+		Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
+	}
+}
+
+/// A `date` in milliseconds since 1970. With no offset, it is in UTC.
+fn date(value: Option<&Value>) -> Result<Option<i64>> {
+	let Some(value) = value else {
+		return Ok(None);
+	};
+
+	let date = match value {
+		Value::Datetime(date) => Some(*date),
+		Value::String(text) => text.parse().ok(),
+		_ => None,
+	};
+
+	date
+		.and_then(|date| millis(&date))
+		.map(Some)
+		.with_context(|| format!("`date` must be like \"2026-06-10T12:00:00Z\", not {value}"))
 }
 
 /// Milliseconds from 1970 to `date`, `None` if it is only a time.
@@ -345,6 +371,25 @@ mod tests {
 		for value in ["'today'", "'12:00:00'", "2026", "'2026-02-30'"] {
 			assert!(date(value).is_err(), "{value}");
 		}
+	}
+
+	#[test]
+	fn a_scenario_can_have_its_own_date() {
+		let scenario = |more: &str| {
+			Config::parse(&format!(
+				"date = '2026-06-10'\n[[scenario]]\nname = 'a'\npage = '/'\nsteps = []\n{more}"
+			))
+		};
+		let date = |more: &str| scenario(more).unwrap().scenarios[0].date().unwrap();
+
+		assert_eq!(date(""), None);
+		assert_eq!(date("date = '1970-01-02'"), Some(86_400_000));
+
+		let err = format!("{:#}", scenario("date = 'today'").unwrap_err());
+		assert!(
+			err.contains("scenario \"a\"") && err.contains("`date`"),
+			"{err}"
+		);
 	}
 
 	#[test]
@@ -462,6 +507,27 @@ mod tests {
 		] {
 			assert!(Config::parse(text).is_err(), "{text}");
 		}
+	}
+
+	#[test]
+	fn reads_the_date_despite_mistakes_elsewhere() {
+		let dir = tempfile::tempdir().unwrap();
+		let read = |text: &str| {
+			std::fs::write(dir.path().join(FILE), text).unwrap();
+			Config::read_date(dir.path())
+		};
+
+		let broken = "[[scenario]]\nname = ''\n";
+		assert!(Config::parse(broken).is_err());
+		assert_eq!(read(broken).unwrap(), None);
+		assert_eq!(
+			read(&format!("date = '1970-01-02'\n{broken}")).unwrap(),
+			Some(86_400_000)
+		);
+		assert!(read("date = 'today'").is_err());
+
+		std::fs::remove_file(dir.path().join(FILE)).unwrap();
+		assert_eq!(Config::read_date(dir.path()).unwrap(), None);
 	}
 
 	#[test]

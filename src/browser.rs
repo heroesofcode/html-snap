@@ -605,8 +605,9 @@ impl Browser {
 		Ok(connection)
 	}
 
-	/// Opens `url` emulating `device` (viewport, pixel density, user agent, touch).
-	pub(crate) fn open_on(&self, url: &str, device: Device) -> Result<Page> {
+	/// Opens `url` emulating `device` (viewport, pixel density, user agent, touch),
+	/// with the clock stopped at `date`, if any.
+	pub(crate) fn open_on(&self, url: &str, device: Device, date: Option<i64>) -> Result<Page> {
 		let page = Page {
 			tab: self.inner.new_tab().map_err(err)?,
 			requests: Arc::default(),
@@ -614,6 +615,11 @@ impl Browser {
 		};
 
 		page.emulate(device)?;
+
+		if let Some(date) = date {
+			page.stop_clock(date)?;
+		}
+
 		page.load(url)?;
 
 		Ok(page)
@@ -706,6 +712,31 @@ impl Page {
 		Ok(())
 	}
 
+	/// Runs `source` in every document, before the scripts of the page.
+	fn run_first(&self, source: String) -> Result<()> {
+		self
+			.tab
+			.call_method(AddScriptToEvaluateOnNewDocument {
+				source,
+				world_name: None,
+				include_command_line_api: None,
+				run_immediately: None,
+			})
+			.map(|_| ())
+			.map_err(err)
+	}
+
+	/// Stops the clock at `date`, in milliseconds since 1970, in UTC.
+	fn stop_clock(&self, date: i64) -> Result<()> {
+		self
+			.tab
+			.call_method(Emulation::SetTimezoneOverride {
+				timezone_id: "UTC".to_string(),
+			})
+			.map_err(err)?;
+		self.run_first(format!("{}({date})", FIXED_DATE_JS.trim_end()))
+	}
+
 	/// Applies `world` to the page, before it opens `url`.
 	fn enter(
 		&self,
@@ -715,31 +746,15 @@ impl Page {
 		bootstrap: Option<Url>,
 	) -> Result<()> {
 		let tab = &self.tab;
-		let run_first = |source: String| {
-			tab
-				.call_method(AddScriptToEvaluateOnNewDocument {
-					source,
-					world_name: None,
-					include_command_line_api: None,
-					run_immediately: None,
-				})
-				.map(|_| ())
-				.map_err(err)
-		};
 
 		if let Some(date) = world.date {
-			tab
-				.call_method(Emulation::SetTimezoneOverride {
-					timezone_id: "UTC".to_string(),
-				})
-				.map_err(err)?;
-			run_first(format!("{}({date})", FIXED_DATE_JS.trim_end()))?;
+			self.stop_clock(date)?;
 		}
 
 		let offline = world.offline;
 
 		if offline {
-			run_first(format!("{POLICY_JS}({OFFLINE_POLICY:?})"))?;
+			self.run_first(format!("{POLICY_JS}({OFFLINE_POLICY:?})"))?;
 		}
 
 		let has_fixtures = !world.fixtures.is_empty() || !fixtures.is_empty();

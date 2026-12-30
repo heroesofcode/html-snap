@@ -20,12 +20,14 @@ use crate::PageCheck;
 use crate::Scenario;
 use crate::UpdateMode;
 use crate::UrlChecker;
+use crate::url::ScenarioSetup;
 use crate::url::Session;
 
 pub struct ConfiguredScenario {
 	scenario: Scenario,
 	session: Option<Arc<Session>>,
 	fixtures: Arc<[fixtures::Fixture]>,
+	date: Option<i64>,
 }
 
 impl ConfiguredScenario {
@@ -45,8 +47,11 @@ impl ConfiguredScenario {
 			snapshots,
 			devices,
 			mode,
-			self.session.as_deref(),
-			Arc::clone(&self.fixtures),
+			ScenarioSetup {
+				session: self.session.as_deref(),
+				fixtures: Arc::clone(&self.fixtures),
+				date: self.date,
+			},
 		)
 	}
 }
@@ -193,6 +198,7 @@ fn scenarios(
 				fixtures: fixtures::load(root, &s.fixtures)
 					.with_context(|| format!("scenario {:?}", s.name))?
 					.into(),
+				date: s.date()?,
 			})
 		})
 		.collect()
