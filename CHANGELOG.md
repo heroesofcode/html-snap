@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [0.10.0](https://github.com/heroesofcode/html-snap/compare/v0.9.0...v0.10.0) - 2026-12-30
+
+### Features
+
+- let a scenario have its own date and fix the date of HTML files ([#75](https://github.com/heroesofcode/html-snap/pull/75))
+
 ## [0.9.0](https://github.com/heroesofcode/html-snap/compare/v0.8.0...v0.9.0) - 2026-12-28
 
 html-snap 0.9.0 catches changes that only show in the pixels, with `--visual`, and puts everything a run found in one HTML file, with `--report`. [Scenarios](https://heroesofcode.github.io/html-snap/guide/scenarios) can now check the page in the middle of the steps, log in once for all of them, and answer API requests from files. If you match on `Step` or build a `PageCheck` in Rust, there are two breaking changes.
