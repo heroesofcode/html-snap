@@ -369,9 +369,7 @@ pub fn check_page_with_screenshots(
 	};
 
 	let file = root.join(html_path);
-	let date = crate::project::Config::read(root)
-		.and_then(|config| config.date())
-		.map_err(|e| format!("{e:#}"));
+	let date = crate::project::Config::read_date(root).map_err(|e| format!("{e:#}"));
 
 	let shots = devices
 		.iter()

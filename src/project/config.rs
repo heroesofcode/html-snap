@@ -201,13 +201,15 @@ fn steps(configs: &[StepConfig], description: &str) -> Result<Vec<Step>> {
 impl Config {
 	/// The file in `root`, or the defaults if there is none.
 	pub fn read(root: &Path) -> Result<Self> {
-		let path = root.join(FILE);
+		read(root, Self::parse)
+	}
 
-		match std::fs::read_to_string(&path) {
-			Ok(text) => Self::parse(&text).with_context(|| format!("invalid {}", path.display())),
-			Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-			Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
-		}
+	/// Only the `date` of the file in `root`: a mistake in a scenario is no
+	/// reason to fail a page checked without one.
+	pub(crate) fn read_date(root: &Path) -> Result<Option<i64>> {
+		read(root, |text| {
+			date(toml::from_str::<toml::Table>(text)?.get("date"))
+		})
 	}
 
 	/// `date` in milliseconds since 1970.
@@ -266,6 +268,17 @@ impl Config {
 		}
 
 		Ok(config)
+	}
+}
+
+/// What `parse` makes of the file in `root`, or the default if there is none.
+fn read<T: Default>(root: &Path, parse: impl FnOnce(&str) -> Result<T>) -> Result<T> {
+	let path = root.join(FILE);
+
+	match std::fs::read_to_string(&path) {
+		Ok(text) => parse(&text).with_context(|| format!("invalid {}", path.display())),
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+		Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
 	}
 }
 
@@ -494,6 +507,27 @@ mod tests {
 		] {
 			assert!(Config::parse(text).is_err(), "{text}");
 		}
+	}
+
+	#[test]
+	fn reads_the_date_despite_mistakes_elsewhere() {
+		let dir = tempfile::tempdir().unwrap();
+		let read = |text: &str| {
+			std::fs::write(dir.path().join(FILE), text).unwrap();
+			Config::read_date(dir.path())
+		};
+
+		let broken = "[[scenario]]\nname = ''\n";
+		assert!(Config::parse(broken).is_err());
+		assert_eq!(read(broken).unwrap(), None);
+		assert_eq!(
+			read(&format!("date = '1970-01-02'\n{broken}")).unwrap(),
+			Some(86_400_000)
+		);
+		assert!(read("date = 'today'").is_err());
+
+		std::fs::remove_file(dir.path().join(FILE)).unwrap();
+		assert_eq!(Config::read_date(dir.path()).unwrap(), None);
 	}
 
 	#[test]
