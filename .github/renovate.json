@@ -1,5 +1,6 @@
 {
   "extends": ["config:recommended"],
+  "minimumReleaseAge": "1 day",
   "packageRules": [
     {
       "automerge": true,
