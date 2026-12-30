@@ -4,9 +4,31 @@ All notable changes to this project are documented here.
 
 ## [0.10.0](https://github.com/heroesofcode/html-snap/compare/v0.9.0...v0.10.0) - 2026-12-30
 
-### Features
+html-snap 0.10.0 does more with [`date`](https://heroesofcode.github.io/html-snap/guide/scenarios#the-same-every-day), the setting that stops the clock of your pages: a scenario can have its own, and it now applies to the screenshots of `.html` files too. If you have a `date` and use `--visual` on `.html` files, save the baselines again once.
 
-- let a scenario have its own date and fix the date of HTML files ([#75](https://github.com/heroesofcode/html-snap/pull/75))
+### Added
+
+- **`date` in a scenario:** checks a screen that only shows on some days, such as a Christmas banner or an expired offer. Before, there was only the `date` at the top of `html-snap.toml`, the same for all the scenarios:
+  ```toml
+  date = "2026-06-10T12:00:00Z"
+
+  [[scenario]]
+  name = "home-christmas"
+  page = "/index.html"
+  date = "2026-12-25T12:00:00Z"
+  steps = [{ wait-for = ".christmas" }]
+  ```
+  It is used instead of the one at the top, and scenarios without a `date` still use that one. The steps of a `[session.<name>]` also keep the one at the top, because scenarios share the login. An invalid `date` fails with the name of its scenario. ([#75](https://github.com/heroesofcode/html-snap/pull/75))
+
+### Changed
+
+- **`date` in the screenshots of `.html` files:** the `date` at the top of `html-snap.toml` now also applies to the files checked without a scenario, in the command and in `assert_snapshot`. Before, their screenshots used the real time, so a page that shows today's date failed every day with `--visual`. If you already have a `date` and baselines of these files, check them and save them again once:
+  ```sh
+  cargo html-snap test --visual --accept
+  ```
+  Their text snapshots do not change: they are of the file, before any JavaScript. Without a `date`, the screenshots still use the real time. ([#75](https://github.com/heroesofcode/html-snap/pull/75))
+
+**Full Changelog**: https://github.com/heroesofcode/html-snap/compare/v0.9.0...v0.10.0
 
 ## [0.9.0](https://github.com/heroesofcode/html-snap/compare/v0.8.0...v0.9.0) - 2026-12-28
 
